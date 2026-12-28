@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d6b4c" />
+      <stop offset="100%" stop-color="#0b2e20" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
+  <rect x="28" y="28" width="456" height="456" rx="86" fill="none" stroke="#f5b942" stroke-width="14" />
+  <!-- 麻雀牌モチーフ -->
+  <rect x="136" y="78" width="240" height="336" rx="34" fill="#175c3e" />
+  <rect x="142" y="96" width="228" height="312" rx="28" fill="#fdfaf2" stroke="#d4ccb8" stroke-width="6" />
+  <text x="256" y="242" text-anchor="middle" font-size="136" font-weight="900" fill="#c92a2a" font-family="'Yu Mincho', 'Hiragino Mincho ProN', serif">中</text>
+  <text x="256" y="366" text-anchor="middle" font-size="68" font-weight="900" fill="#124833" font-family="'Hiragino Kaku Gothic ProN', 'Meiryo', sans-serif">雀理</text>
+</svg>

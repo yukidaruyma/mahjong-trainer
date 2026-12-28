@@ -1,0 +1,890 @@
+/**
+ * 4人麻雀（東風戦）対局エンジン＆現代麻雀CPU AI
+ * - 0: あなた, 1: 下家CPU, 2: 対面CPU, 3: 上家CPU
+ * - ポン・チー・リーチ・ロン・ツモ・フリテン・流局ノーテン罰符・連荘・本場・供託対応
+ * - 毎巡、あなたの手牌に対して「牌効率＋守備安全度＋押し引き判定」を算出
+ */
+
+import {
+  createShuffledWall,
+  emptyCounts,
+  getDoraFromIndicator,
+  getNumber,
+  getSuit,
+  isHonor,
+  tileToShortLabel,
+  tilesToCounts,
+} from './tiles.js';
+import { calculateShanten } from './shanten.js';
+import { analyzeHand14 } from './efficiency.js';
+import { evaluateWinningHand } from './scoring.js';
+import {
+  evaluateCallDecision,
+  evaluateHandSafety,
+  evaluatePushFold,
+  evaluateRiichiDecision,
+} from './defense.js';
+
+const PLAYER_NAMES = ['あなた', '下家 CPU（攻め）', '対面 CPU（バランス）', '上家 CPU（守備）'];
+const CPU_STYLES = ['human', 'aggressive', 'balanced', 'defensive'];
+const WIND_LABELS = ['東', '南', '西', '北'];
+
+function sortTiles(arr) {
+  arr.sort((a, b) => a.id - b.id || (b.isRed ? 1 : 0) - (a.isRed ? 1 : 0));
+}
+
+export class Match4Engine {
+  constructor(options = {}) {
+    this.rng = options.rng || Math.random;
+    this.totalRounds = options.totalRounds || 4; // 東風戦（東1〜東4局）
+    this.resetMatch();
+  }
+
+  resetMatch() {
+    this.scores = [25000, 25000, 25000, 25000];
+    this.roundIndex = 0; // 0:東1, 1:東2, 2:東3, 3:東4
+    this.dealerSeat = 0; // 0..3
+    this.honba = 0;
+    this.riichiSticks = 0;
+    this.matchStats = {
+      roundsPlayed: 0,
+      playerWins: 0,
+      playerDealIns: 0,
+      playerRiichiCount: 0,
+      playerCallRounds: 0,
+      pushFoldChecks: 0,
+      pushFoldMatches: 0,
+    };
+    this.startRound();
+  }
+
+  startRound() {
+    this.wall = createShuffledWall(true, this.rng);
+    // 王牌14枚を分離（うち1枚をドラ表示牌、1枚を裏ドラ表示牌）
+    this.deadWall = this.wall.splice(0, 14);
+    this.doraIndicator = this.deadWall[0];
+    this.uraDoraIndicator = this.deadWall[1];
+    this.doraId = getDoraFromIndicator(this.doraIndicator.id);
+    this.uraDoraId = getDoraFromIndicator(this.uraDoraIndicator.id);
+
+    this.roundWind = 27; // 東場
+    this.players = [0, 1, 2, 3].map((seat) => {
+      const hand = this.wall.splice(0, 13);
+      sortTiles(hand);
+      const seatWind = 27 + ((seat - this.dealerSeat + 4) % 4);
+      return {
+        seat,
+        name: PLAYER_NAMES[seat],
+        style: CPU_STYLES[seat],
+        seatWind,
+        seatWindLabel: WIND_LABELS[seatWind - 27],
+        isDealer: seat === this.dealerSeat,
+        hand,
+        openMelds: [], // { type: 'pon'|'chi', tiles: [{id,isRed}], fromSeat, calledTileId }
+        discards: [], // { tile, isRiichiTile, isTsumogiri }
+        genbutsuSet: new Set(),
+        isRiichi: false,
+        riichiTurn: null,
+        ippatsuAvailable: false,
+        justCalled: false,
+        lastDrawnUid: null,
+      };
+    });
+
+    this.currentSeat = this.dealerSeat;
+    this.turnNumber = 1;
+    this.actionLog = [`${this.getRoundTitle()} 開始（ドラ：${tileToShortLabel(this.doraId)}）`];
+    this.pendingClaim = null;
+    this.roundResult = null;
+    this.riichiArmed = false; // プレイヤーがリーチ宣言ボタンを押した直後
+    this.playerAnalysis = null;
+    this.playerSafetyMap = null;
+    this.playerPushFold = null;
+    this.playerRiichiAdvice = null;
+    this.lastTurnFeedback = null;
+
+    // 親の第1ツモ
+    this.drawForSeat(this.currentSeat);
+  }
+
+  getRoundTitle() {
+    return `東${this.roundIndex + 1}局${this.honba > 0 ? ` ${this.honba}本場` : ''}`;
+  }
+
+  /**
+   * 特定プレイヤー視点の全見え枚数（自分の手牌＋全員の河＋全員の副露＋ドラ表示牌）
+   */
+  getVisibleCountsFor(seat) {
+    const vis = emptyCounts();
+    vis[this.doraIndicator.id]++;
+    for (const t of this.players[seat].hand) vis[t.id]++;
+    for (const p of this.players) {
+      for (const d of p.discards) vis[d.tile.id]++;
+      for (const m of p.openMelds) {
+        for (const t of m.tiles) vis[t.id]++;
+      }
+    }
+    return vis;
+  }
+
+  /**
+   * 特定プレイヤーの現在の脅威相手（リーチ者、または2副露以上の仕掛け者）
+   */
+  getThreatsFor(seat) {
+    return this.players.filter(
+      (p) => p.seat !== seat && (p.isRiichi || p.openMelds.length >= 2)
+    );
+  }
+
+  /**
+   * プレイヤーが指定牌でロン/ツモ和了できるか判定（役あり必須・ロンの場合はフリテン確認）
+   */
+  checkWinForSeat(seat, extraTile, isTsumo) {
+    const p = this.players[seat];
+    const closedCounts = tilesToCounts(p.hand);
+    let redCount = p.hand.filter((t) => t.isRed).length;
+    if (extraTile) {
+      closedCounts[extraTile.id]++;
+      if (extraTile.isRed) redCount++;
+    }
+
+    // 副露分の赤ドラ＆ドラ
+    let doraCount = closedCounts[this.doraId] || 0;
+    let uraCount = p.isRiichi ? closedCounts[this.uraDoraId] || 0 : 0;
+    for (const m of p.openMelds) {
+      for (const t of m.tiles) {
+        if (t.isRed) redCount++;
+        if (t.id === this.doraId) doraCount++;
+        if (p.isRiichi && t.id === this.uraDoraId) uraCount++;
+      }
+    }
+
+    const sh = calculateShanten(closedCounts, p.openMelds.length).shanten;
+    if (sh !== -1) return null;
+
+    // ロン時のフリテンチェック（自分の河に待ち牌が1枚でもあればロン不可）
+    if (!isTsumo && extraTile) {
+      const waitIds = this.getWaitTileIds(seat);
+      const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
+      if (waitIds.some((w) => myDiscardIds.has(w))) {
+        return null;
+      }
+    }
+
+    const winTileId = extraTile
+      ? extraTile.id
+      : p.hand.find((t) => t.uid === p.lastDrawnUid)?.id ?? p.hand[p.hand.length - 1].id;
+
+    const openMeldsSimple = p.openMelds.map((m) => ({
+      type: m.type === 'pon' ? 'koutsu' : 'shuntsu',
+      tiles: m.tiles.map((t) => t.id),
+    }));
+
+    const ev = evaluateWinningHand(closedCounts, {
+      openMelds: openMeldsSimple,
+      winTile: winTileId,
+      isTsumo,
+      isMenzen: p.openMelds.length === 0,
+      isRiichi: p.isRiichi,
+      isIppatsu: p.isRiichi && p.ippatsuAvailable,
+      isHaitei: isTsumo && this.wall.length === 0,
+      isHoutei: !isTsumo && this.wall.length === 0,
+      isDealer: p.isDealer,
+      seatWind: p.seatWind,
+      roundWind: this.roundWind,
+      doraCount,
+      redDoraCount: redCount,
+      uraDoraCount: uraCount,
+    });
+
+    return ev.isValid ? ev : null;
+  }
+
+  /**
+   * 13枚（非ツモ番）状態の待ち牌ID一覧を取得
+   */
+  getWaitTileIds(seat) {
+    const p = this.players[seat];
+    const counts = tilesToCounts(p.hand);
+    if (calculateShanten(counts, p.openMelds.length).shanten !== 0) return [];
+    const waits = [];
+    for (let t = 0; t < 34; t++) {
+      if (counts[t] >= 4) continue;
+      counts[t]++;
+      if (calculateShanten(counts, p.openMelds.length).shanten === -1) {
+        waits.push(t);
+      }
+      counts[t]--;
+    }
+    return waits;
+  }
+
+  /**
+   * 座席 `seat` に1枚ツモらせてターン開始
+   */
+  drawForSeat(seat) {
+    if (this.wall.length === 0) {
+      this.finishByDraw();
+      return;
+    }
+
+    const p = this.players[seat];
+    const drawn = this.wall.shift();
+    p.hand.push(drawn);
+    p.lastDrawnUid = drawn.uid;
+    p.justCalled = false;
+    this.currentSeat = seat;
+    if (seat === this.dealerSeat) {
+      this.turnNumber = Math.max(1, p.discards.length + 1);
+    }
+
+    if (seat === 0) {
+      this.phase = 'player_turn';
+      this.riichiArmed = false;
+      this.computePlayerCoachData();
+    } else {
+      this.phase = 'cpu_thinking';
+    }
+  }
+
+  /**
+   * あなた（seat 0）のツモ番（または鳴き後打牌番）の牌効率・安全度・押し引き・リーチ判断を算出
+   */
+  computePlayerCoachData() {
+    const p = this.players[0];
+    const counts = tilesToCounts(p.hand);
+    const vis = this.getVisibleCountsFor(0);
+    // externalVisible = vis - handCounts
+    const extVis = vis.map((v, i) => Math.max(0, v - counts[i]));
+    const redIds = p.hand.filter((t) => t.isRed).map((t) => t.id);
+
+    this.playerAnalysis = analyzeHand14(counts, {
+      externalVisible: extVis,
+      doraIds: [this.doraId],
+      redFiveIdsInHand: redIds,
+      seatWind: p.seatWind,
+      roundWind: this.roundWind,
+      fixedMelds: p.openMelds.length,
+      computeLookahead: true,
+    });
+
+    const uniqueIds = [...new Set(p.hand.map((t) => t.id))];
+    const threats = this.getThreatsFor(0);
+    this.playerSafetyMap = evaluateHandSafety(uniqueIds, threats, vis, {
+      doraId: this.doraId,
+      roundWind: this.roundWind,
+    });
+
+    let doraCount = counts[this.doraId] || 0;
+    doraCount += redIds.length;
+    for (const m of p.openMelds) {
+      for (const t of m.tiles) {
+        if (t.id === this.doraId) doraCount++;
+        if (t.isRed) doraCount++;
+      }
+    }
+
+    this.playerPushFold = evaluatePushFold(this.playerAnalysis, threats, this.playerSafetyMap, {
+      isDealer: p.isDealer,
+      doraCount,
+      turn: this.turnNumber,
+      isRiichi: p.isRiichi,
+    });
+
+    // リーチ可能チェック
+    if (!p.isRiichi && p.openMelds.length === 0 && this.scores[0] >= 1000 && this.playerAnalysis.minShantenAfterDiscard === 0) {
+      const best = this.playerAnalysis.bestCandidate;
+      const hasNaturalYaku = best.yakuPotential.some(
+        (y) => y.includes('タンヤオ') || y.includes('平和') || y.includes('役牌') || y.includes('七対子')
+      );
+      this.playerRiichiAdvice = evaluateRiichiDecision(best, {
+        doraCount,
+        hasNaturalYaku,
+        opponentRiichiCount: threats.filter((t) => t.isRiichi).length,
+        isDealer: p.isDealer,
+      });
+    } else {
+      this.playerRiichiAdvice = null;
+    }
+
+    // ツモ和了可能チェック
+    this.playerCanTsumo = !p.justCalled ? this.checkWinForSeat(0, null, true) : null;
+  }
+
+  /**
+   * プレイヤー：リーチ宣言ボタン押下（テンパイ打牌を選ぶ準備）
+   */
+  playerArmRiichi() {
+    const p = this.players[0];
+    if (
+      this.phase !== 'player_turn' ||
+      p.isRiichi ||
+      p.openMelds.length > 0 ||
+      this.scores[0] < 1000 ||
+      !this.playerAnalysis ||
+      this.playerAnalysis.minShantenAfterDiscard !== 0
+    ) {
+      return false;
+    }
+    this.riichiArmed = !this.riichiArmed;
+    return true;
+  }
+
+  /**
+   * プレイヤー：ツモ和了宣言
+   */
+  playerDeclareTsumo() {
+    if (this.phase !== 'player_turn' || !this.playerCanTsumo) return false;
+    this.finishByWin(0, null, this.playerCanTsumo, true);
+    return true;
+  }
+
+  /**
+   * プレイヤー：手牌からインデックス指定で打牌
+   */
+  playerDiscard(idx) {
+    if (this.phase !== 'player_turn') return false;
+    const p = this.players[0];
+    if (idx < 0 || idx >= p.hand.length) return false;
+
+    const tile = p.hand[idx];
+    // リーチ中はツモ切りのみ
+    if (p.isRiichi && tile.uid !== p.lastDrawnUid) {
+      this.lastTurnFeedback = {
+        type: 'warn',
+        text: 'リーチ中はツモ切り（一番右の牌）のみ切れます！',
+      };
+      return false;
+    }
+
+    // リーチ宣言直後はテンパイ維持打牌のみ許可
+    if (this.riichiArmed) {
+      const cand = this.playerAnalysis.candidates.find((c) => c.discard === tile.id);
+      if (!cand || cand.shanten !== 0) {
+        this.lastTurnFeedback = {
+          type: 'warn',
+          text: 'リーチ宣言するには、テンパイを維持できる牌を切ってください！',
+        };
+        return false;
+      }
+    }
+
+    // 押し引き・牌効率フィードバック生成
+    const threats = this.getThreatsFor(0);
+    const chosenCand = this.playerAnalysis.candidates.find((c) => c.discard === tile.id);
+    const safety = this.playerSafetyMap.get(tile.id);
+
+    if (threats.length > 0 && !p.isRiichi) {
+      this.matchStats.pushFoldChecks++;
+      const pf = this.playerPushFold;
+      if (pf.stance === 'BETAORI') {
+        if (safety.score >= 70 || tile.id === pf.recommendedDiscard) {
+          this.matchStats.pushFoldMatches++;
+          this.lastTurnFeedback = {
+            type: 'good',
+            text: `🛡️ ナイス守備！${tileToShortLabel(tile.id)}（${safety.label}）でしっかりリスクを回避しました。`,
+          };
+        } else {
+          this.lastTurnFeedback = {
+            type: 'miss',
+            text: `⚠️ 危険牌（${tileToShortLabel(tile.id)}：${safety.label}）を切りました。ベタオリ推奨局面では ${tileToShortLabel(pf.recommendedDiscard)} が最安全でした。`,
+          };
+        }
+      } else {
+        if (chosenCand.grade === 'best' || chosenCand.grade === 'good' || safety.score >= 70) {
+          this.matchStats.pushFoldMatches++;
+        }
+        this.lastTurnFeedback = {
+          type: chosenCand.grade === 'best' ? 'good' : 'warn',
+          text: `${pf.stanceLabel}：${tileToShortLabel(tile.id)}切り（安全度：${safety.label} / 有効牌${chosenCand.ukeireCount}枚）`,
+        };
+      }
+    } else if (!p.isRiichi) {
+      const best = this.playerAnalysis.bestCandidate;
+      this.lastTurnFeedback = {
+        type: chosenCand.grade === 'best' ? 'good' : chosenCand.grade === 'good' ? 'warn' : 'miss',
+        text:
+          chosenCand.grade === 'best'
+            ? `◎ ${tileToShortLabel(tile.id)}切りは最善手！（有効牌 ${chosenCand.ukeireCount}枚）`
+            : `${chosenCand.gradeLabel}（${tileToShortLabel(tile.id)}切り：${chosenCand.ukeireCount}枚 ／ 推奨：${tileToShortLabel(best.discard)}切り ${best.ukeireCount}枚）`,
+      };
+    }
+
+    const declaringRiichi = this.riichiArmed;
+    this.riichiArmed = false;
+    this.executeDiscard(0, idx, declaringRiichi);
+    return true;
+  }
+
+  /**
+   * 共通打牌実行＆他家のロン・ポン・チーチェック
+   */
+  executeDiscard(seat, handIdx, declareRiichi = false) {
+    const p = this.players[seat];
+    const [tile] = p.hand.splice(handIdx, 1);
+    const isTsumogiri = tile.uid === p.lastDrawnUid;
+    sortTiles(p.hand);
+
+    if (declareRiichi) {
+      p.isRiichi = true;
+      p.riichiTurn = p.discards.length + 1;
+      p.ippatsuAvailable = true;
+      this.scores[seat] -= 1000;
+      this.riichiSticks++;
+      if (seat === 0) this.matchStats.playerRiichiCount++;
+      this.actionLog.unshift(`🔴 ${p.name} がリーチ宣言！（${tileToShortLabel(tile.id, tile.isRed)}）`);
+    } else {
+      // 自分のツモ番を終えたら一発権消滅
+      if (p.isRiichi) p.ippatsuAvailable = false;
+    }
+
+    p.discards.push({ tile, isRiichiTile: declareRiichi, isTsumogiri });
+    // 本人の現物に追加＋すでにリーチしている全員の現物（リーチ後フリテン現物）にも追加
+    p.genbutsuSet.add(tile.id);
+    for (const other of this.players) {
+      if (other.isRiichi) other.genbutsuSet.add(tile.id);
+    }
+
+    // 1. 他家のロン判定（ダブロン時は上家優先の頭ハネで簡潔に処理）
+    const order = [(seat + 1) % 4, (seat + 2) % 4, (seat + 3) % 4];
+    for (const s of order) {
+      const ronEval = this.checkWinForSeat(s, tile, false);
+      if (ronEval) {
+        if (s === 0) {
+          // あなたにロン選択肢を提示（ポン・チーとまとめて提示）
+          this.pendingClaim = {
+            discarder: seat,
+            tile,
+            canRon: true,
+            ronEval,
+            ponOption: this.getPonOption(0, tile, seat),
+            chiOptions: seat === 3 ? this.getChiOptions(0, tile) : [],
+            callAdvice: {
+              recommend: 'RON',
+              label: `🔥 ロン和了！（${ronEval.points.text}）`,
+              reason: `${ronEval.yaku.map((y) => y.name).join('・')}でアガれます！`,
+            },
+          };
+          this.phase = 'call_prompt';
+          return;
+        } else {
+          // CPUはロン可能なら即ロン
+          this.finishByWin(s, seat, ronEval, false);
+          return;
+        }
+      }
+    }
+
+    // 2. あなたのポン・チー判定
+    if (seat !== 0 && !this.players[0].isRiichi && this.wall.length > 0) {
+      const ponOpt = this.getPonOption(0, tile, seat);
+      const chiOpts = seat === 3 ? this.getChiOptions(0, tile) : [];
+      if (ponOpt || chiOpts.length > 0) {
+        const closedCounts = tilesToCounts(this.players[0].hand);
+        const primaryOpt = ponOpt || chiOpts[0];
+        const callAdvice = evaluateCallDecision(closedCounts, this.players[0].openMelds, primaryOpt, {
+          doraId: this.doraId,
+          seatWind: this.players[0].seatWind,
+          roundWind: this.roundWind,
+          turn: this.turnNumber,
+          opponentRiichiCount: this.players.filter((x) => x.seat !== 0 && x.isRiichi).length,
+        });
+        this.pendingClaim = {
+          discarder: seat,
+          tile,
+          canRon: false,
+          ronEval: null,
+          ponOption: ponOpt,
+          chiOptions: chiOpts,
+          callAdvice,
+        };
+        this.phase = 'call_prompt';
+        return;
+      }
+    }
+
+    // 3. CPUのポン・チー判定
+    if (this.wall.length > 0) {
+      const called = this.tryCpuClaims(seat, tile);
+      if (called) return;
+    }
+
+    // 4. 次の座席のツモへ
+    this.drawForSeat((seat + 1) % 4);
+  }
+
+  getPonOption(seat, tile, fromSeat) {
+    const p = this.players[seat];
+    if (p.isRiichi) return null;
+    const matches = p.hand.filter((t) => t.id === tile.id);
+    if (matches.length < 2) return null;
+    return {
+      type: 'pon',
+      targetTileId: tile.id,
+      fromSeat,
+      consumeIds: [tile.id, tile.id],
+      meldTiles: [tile.id, tile.id, tile.id],
+    };
+  }
+
+  getChiOptions(seat, tile) {
+    const p = this.players[seat];
+    if (p.isRiichi || isHonor(tile.id)) return [];
+    const base = getSuit(tile.id) * 9;
+    const num = getNumber(tile.id);
+    const has = (n) => p.hand.some((t) => t.id === base + (n - 1));
+    const opts = [];
+
+    // [num-2, num-1] + num
+    if (num >= 3 && has(num - 2) && has(num - 1)) {
+      opts.push({
+        type: 'chi',
+        targetTileId: tile.id,
+        fromSeat: 3,
+        consumeIds: [base + num - 3, base + num - 2],
+        meldTiles: [base + num - 3, base + num - 2, tile.id],
+        label: `${num - 2}-${num - 1}でチー`,
+      });
+    }
+    // [num-1, num+1] + num
+    if (num >= 2 && num <= 8 && has(num - 1) && has(num + 1)) {
+      opts.push({
+        type: 'chi',
+        targetTileId: tile.id,
+        fromSeat: 3,
+        consumeIds: [base + num - 2, base + num],
+        meldTiles: [base + num - 2, tile.id, base + num],
+        label: `${num - 1}-${num + 1}でチー`,
+      });
+    }
+    // [num+1, num+2] + num
+    if (num <= 7 && has(num + 1) && has(num + 2)) {
+      opts.push({
+        type: 'chi',
+        targetTileId: tile.id,
+        fromSeat: 3,
+        consumeIds: [base + num, base + num + 1],
+        meldTiles: [tile.id, base + num, base + num + 1],
+        label: `${num + 1}-${num + 2}でチー`,
+      });
+    }
+    return opts;
+  }
+
+  executeCall(seat, callOpt, calledTile, fromSeat) {
+    const p = this.players[seat];
+    // 一発権全員消滅
+    for (const pl of this.players) pl.ippatsuAvailable = false;
+
+    const consumedTiles = [];
+    for (const cid of callOpt.consumeIds) {
+      const idx = p.hand.findIndex((t) => t.id === cid);
+      if (idx >= 0) consumedTiles.push(p.hand.splice(idx, 1)[0]);
+    }
+    const meldTiles = [...consumedTiles, calledTile];
+    sortTiles(meldTiles);
+
+    // 鳴かれた河牌にフラグ付け
+    const fromDiscards = this.players[fromSeat].discards;
+    if (fromDiscards.length > 0) {
+      fromDiscards[fromDiscards.length - 1].wasCalled = true;
+    }
+
+    p.openMelds.push({
+      type: callOpt.type,
+      tiles: meldTiles,
+      fromSeat,
+      calledTileId: calledTile.id,
+    });
+    p.justCalled = true;
+    p.lastDrawnUid = null;
+    this.currentSeat = seat;
+
+    this.actionLog.unshift(
+      `📣 ${p.name} が ${tileToShortLabel(calledTile.id, calledTile.isRed)} を${callOpt.type === 'pon' ? 'ポン' : 'チー'}！`
+    );
+
+    if (seat === 0) {
+      this.phase = 'player_turn';
+      this.computePlayerCoachData();
+    } else {
+      this.phase = 'cpu_thinking';
+    }
+  }
+
+  /**
+   * プレイヤー：鳴き・ロンプロンプトへの応答
+   */
+  playerRespondClaim(action, chiIndex = 0) {
+    if (this.phase !== 'call_prompt' || !this.pendingClaim) return false;
+    const claim = this.pendingClaim;
+    this.pendingClaim = null;
+
+    if (action === 'ron' && claim.canRon) {
+      this.finishByWin(0, claim.discarder, claim.ronEval, false);
+      return true;
+    }
+    if (action === 'pon' && claim.ponOption) {
+      this.executeCall(0, claim.ponOption, claim.tile, claim.discarder);
+      return true;
+    }
+    if (action === 'chi' && claim.chiOptions[chiIndex]) {
+      this.executeCall(0, claim.chiOptions[chiIndex], claim.tile, claim.discarder);
+      return true;
+    }
+
+    // スルーした場合、他のCPUが鳴くかチェックして次ツモへ
+    if (this.wall.length > 0 && this.tryCpuClaims(claim.discarder, claim.tile)) {
+      return true;
+    }
+    this.drawForSeat((claim.discarder + 1) % 4);
+    return true;
+  }
+
+  tryCpuClaims(discarderSeat, tile) {
+    // ポン優先
+    for (const s of [1, 2, 3]) {
+      if (s === discarderSeat) continue;
+      const p = this.players[s];
+      if (p.isRiichi || p.openMelds.length >= 3) continue;
+      const ponOpt = this.getPonOption(s, tile, discarderSeat);
+      if (ponOpt) {
+        const advice = evaluateCallDecision(tilesToCounts(p.hand), p.openMelds, ponOpt, {
+          doraId: this.doraId,
+          seatWind: p.seatWind,
+          roundWind: this.roundWind,
+          turn: this.turnNumber,
+          opponentRiichiCount: this.players.filter((x) => x.seat !== s && x.isRiichi).length,
+        });
+        if (advice.recommend === 'CALL') {
+          this.executeCall(s, ponOpt, tile, discarderSeat);
+          return true;
+        }
+      }
+    }
+    // チーは下家CPUのみ
+    const nextSeat = (discarderSeat + 1) % 4;
+    if (nextSeat !== 0) {
+      const p = this.players[nextSeat];
+      if (!p.isRiichi && p.openMelds.length < 3 && p.style !== 'defensive') {
+        const chiOpts = this.getChiOptions(nextSeat, tile);
+        if (chiOpts.length > 0) {
+          const advice = evaluateCallDecision(tilesToCounts(p.hand), p.openMelds, chiOpts[0], {
+            doraId: this.doraId,
+            seatWind: p.seatWind,
+            roundWind: this.roundWind,
+            turn: this.turnNumber,
+            opponentRiichiCount: this.players.filter((x) => x.seat !== nextSeat && x.isRiichi).length,
+          });
+          if (advice.recommend === 'CALL') {
+            this.executeCall(nextSeat, chiOpts[0], tile, discarderSeat);
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * CPUの1ターンを実行
+   */
+  stepCpu() {
+    if (this.phase !== 'cpu_thinking') return false;
+    const seat = this.currentSeat;
+    const p = this.players[seat];
+
+    // 1. ツモ和了チェック
+    if (!p.justCalled) {
+      const tsumoEval = this.checkWinForSeat(seat, null, true);
+      if (tsumoEval) {
+        this.finishByWin(seat, null, tsumoEval, true);
+        return true;
+      }
+    }
+
+    // 2. リーチ中ならツモ切り
+    if (p.isRiichi) {
+      const tsumoIdx = p.hand.findIndex((t) => t.uid === p.lastDrawnUid);
+      this.executeDiscard(seat, tsumoIdx >= 0 ? tsumoIdx : p.hand.length - 1, false);
+      return true;
+    }
+
+    // 3. 牌効率＋守備押し引き判断
+    const counts = tilesToCounts(p.hand);
+    const vis = this.getVisibleCountsFor(seat);
+    const extVis = vis.map((v, i) => Math.max(0, v - counts[i]));
+    const analysis = analyzeHand14(counts, {
+      externalVisible: extVis,
+      doraIds: [this.doraId],
+      redFiveIdsInHand: p.hand.filter((t) => t.isRed).map((t) => t.id),
+      seatWind: p.seatWind,
+      roundWind: this.roundWind,
+      fixedMelds: p.openMelds.length,
+      computeLookahead: false,
+    });
+
+    const threats = this.getThreatsFor(seat);
+    let chosenTileId = analysis.bestCandidate.discard;
+    let shouldRiichi = false;
+
+    if (threats.length > 0) {
+      const safetyMap = evaluateHandSafety([...new Set(p.hand.map((t) => t.id))], threats, vis, {
+        doraId: this.doraId,
+        roundWind: this.roundWind,
+      });
+      const pf = evaluatePushFold(analysis, threats, safetyMap, {
+        isDealer: p.isDealer,
+        doraCount: counts[this.doraId] || 0,
+        turn: this.turnNumber,
+        isRiichi: false,
+      });
+
+      // スタイルによる微調整：守備型は厳格にオリ、攻め型は1シャンテンでも少し押す
+      if (pf.stance === 'BETAORI' || (p.style === 'defensive' && pf.stance === 'MAWASHI')) {
+        chosenTileId = pf.recommendedDiscard;
+      } else {
+        chosenTileId = pf.recommendedDiscard;
+      }
+    }
+
+    // リーチ判断（門前・点棒1000以上・テンパイ）
+    const chosenCand = analysis.candidates.find((c) => c.discard === chosenTileId);
+    if (
+      p.openMelds.length === 0 &&
+      this.scores[seat] >= 1000 &&
+      chosenCand &&
+      chosenCand.shanten === 0
+    ) {
+      shouldRiichi = true;
+    }
+
+    // 通常5があれば赤5より先に切る
+    let discardIdx = p.hand.findIndex((t) => t.id === chosenTileId && !t.isRed);
+    if (discardIdx < 0) discardIdx = p.hand.findIndex((t) => t.id === chosenTileId);
+    if (discardIdx < 0) discardIdx = p.hand.length - 1;
+
+    this.executeDiscard(seat, discardIdx, shouldRiichi);
+    return true;
+  }
+
+  finishByWin(winnerSeat, loserSeat, winEval, isTsumo) {
+    this.matchStats.roundsPlayed++;
+    if (this.players[0].openMelds.length > 0) this.matchStats.playerCallRounds++;
+    if (winnerSeat === 0) this.matchStats.playerWins++;
+    if (!isTsumo && loserSeat === 0) this.matchStats.playerDealIns++;
+
+    const deltas = [0, 0, 0, 0];
+    const riichiBonus = this.riichiSticks * 1000;
+    const honbaBonus = this.honba * 300;
+
+    if (isTsumo) {
+      for (let s = 0; s < 4; s++) {
+        if (s === winnerSeat) continue;
+        const pay = this.players[winnerSeat].isDealer
+          ? winEval.points.eachPay + this.honba * 100
+          : this.players[s].isDealer
+          ? winEval.points.dealerPay + this.honba * 100
+          : winEval.points.childPay + this.honba * 100;
+        deltas[s] -= pay;
+        deltas[winnerSeat] += pay;
+      }
+      deltas[winnerSeat] += riichiBonus;
+    } else {
+      const pay = winEval.points.ronPay + honbaBonus;
+      deltas[loserSeat] -= pay;
+      deltas[winnerSeat] += pay + riichiBonus;
+    }
+
+    for (let s = 0; s < 4; s++) this.scores[s] += deltas[s];
+
+    const winner = this.players[winnerSeat];
+    this.actionLog.unshift(
+      `🎉 ${winner.name} が${isTsumo ? 'ツモ' : `${this.players[loserSeat].name}からロン`}和了！（${winEval.points.text}）`
+    );
+
+    const dealerContinues = winnerSeat === this.dealerSeat;
+    this.roundResult = {
+      type: isTsumo ? 'tsumo' : 'ron',
+      winnerSeat,
+      loserSeat,
+      winEval,
+      deltas,
+      riichiBonus,
+      honbaBonus,
+      dealerContinues,
+      winnerHand: winner.hand.map((t) => ({ ...t })),
+      winnerMelds: winner.openMelds.map((m) => ({ ...m })),
+    };
+
+    this.riichiSticks = 0;
+    this.phase = 'round_over';
+  }
+
+  finishByDraw() {
+    this.matchStats.roundsPlayed++;
+    if (this.players[0].openMelds.length > 0) this.matchStats.playerCallRounds++;
+
+    const tenpaiSeats = [];
+    for (let s = 0; s < 4; s++) {
+      const sh = calculateShanten(tilesToCounts(this.players[s].hand), this.players[s].openMelds.length).shanten;
+      if (sh === 0) tenpaiSeats.push(s);
+    }
+
+    const deltas = [0, 0, 0, 0];
+    if (tenpaiSeats.length > 0 && tenpaiSeats.length < 4) {
+      const gain = 3000 / tenpaiSeats.length;
+      const loss = 3000 / (4 - tenpaiSeats.length);
+      for (let s = 0; s < 4; s++) {
+        deltas[s] = tenpaiSeats.includes(s) ? gain : -loss;
+        this.scores[s] += deltas[s];
+      }
+    }
+
+    const dealerContinues = tenpaiSeats.includes(this.dealerSeat);
+    this.actionLog.unshift(
+      `🏁 流局（テンパイ：${tenpaiSeats.length > 0 ? tenpaiSeats.map((s) => this.players[s].name).join('・') : 'なし'}）`
+    );
+
+    this.roundResult = {
+      type: 'draw',
+      tenpaiSeats,
+      deltas,
+      dealerContinues,
+    };
+    this.phase = 'round_over';
+  }
+
+  /**
+   * 次の局へ進む（または東風戦終了へ遷移）
+   */
+  advanceNextRound() {
+    if (this.phase !== 'round_over' || !this.roundResult) return;
+
+    const someoneBusted = this.scores.some((sc) => sc < 0);
+    if (someoneBusted) {
+      this.phase = 'match_over';
+      return;
+    }
+
+    if (this.roundResult.dealerContinues) {
+      this.honba++;
+    } else {
+      if (this.roundIndex + 1 >= this.totalRounds) {
+        this.phase = 'match_over';
+        return;
+      }
+      this.roundIndex++;
+      this.dealerSeat = (this.dealerSeat + 1) % 4;
+      this.honba = this.roundResult.type === 'draw' ? this.honba + 1 : 0;
+    }
+
+    this.startRound();
+  }
+
+  getRankings() {
+    return [0, 1, 2, 3]
+      .map((seat) => ({ seat, name: PLAYER_NAMES[seat], score: this.scores[seat] }))
+      .sort((a, b) => b.score - a.score || a.seat - b.seat);
+  }
+}

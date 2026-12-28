@@ -1,0 +1,541 @@
+/**
+ * 厳密な牌効率・ブロック構造・良形率・役ポテンシャル解析エンジン
+ */
+
+import {
+  emptyCounts,
+  getIsolatedTileStrength,
+  getNumber,
+  getSuit,
+  isDragon,
+  isHonor,
+  isSimple,
+  isTerminalOrHonor,
+  tileToShortLabel,
+} from './tiles.js';
+import { calculateShanten } from './shanten.js';
+
+/**
+ * 13枚の手牌に対する有効牌と残り枚数を厳密計算
+ * @param {number[]} counts13 13枚のカウント配列
+ * @param {number[]} totalVisible 自分の手牌(14枚または13枚)＋河＋ドラ表示牌を含む全見え枚数
+ * @param {number} fixedMelds
+ */
+export function calculateUkeire(counts13, totalVisible, fixedMelds = 0) {
+  const base = calculateShanten(counts13, fixedMelds);
+  const ukeireTiles = [];
+  let totalCount = 0;
+
+  for (let t = 0; t < 34; t++) {
+    const rem = Math.max(0, 4 - (totalVisible[t] || 0));
+    if (rem === 0 && counts13[t] >= 4) continue;
+
+    counts13[t]++;
+    const next = calculateShanten(counts13, fixedMelds);
+    counts13[t]--;
+
+    if (next.shanten < base.shanten) {
+      ukeireTiles.push({
+        id: t,
+        remaining: rem,
+        nextShanten: next.shanten,
+        nextType: next.type,
+      });
+      totalCount += rem;
+    }
+  }
+
+  return {
+    shanten: base.shanten,
+    shantenDetail: base,
+    ukeireCount: totalCount,
+    ukeireKinds: ukeireTiles.filter((u) => u.remaining > 0).length,
+    ukeireTiles,
+  };
+}
+
+/**
+ * 手牌の5ブロック構造を解析（人間が理解しやすい面子・ターツ・孤立牌への分解）
+ */
+export function analyzeBlocks(counts) {
+  const work = counts.slice();
+  const melds = [];
+  const taatsu = [];
+  const pairs = [];
+  const isolated = [];
+
+  // 1. まず確定しやすい刻子・順子を抽出（単純貪欲＋数牌は順子優先しつつ最適近似）
+  // 字牌
+  for (let i = 27; i < 34; i++) {
+    if (work[i] >= 3) {
+      melds.push({ type: 'koutsu', tiles: [i, i, i] });
+      work[i] -= 3;
+    }
+    if (work[i] === 2) {
+      pairs.push({ type: 'pair', tiles: [i, i] });
+      work[i] -= 2;
+    }
+    if (work[i] === 1) {
+      isolated.push(i);
+      work[i] = 0;
+    }
+  }
+
+  // 数牌スートごとに最適な面子・ターツ分解を探索
+  for (let s = 0; s < 3; s++) {
+    const base = s * 9;
+    const sub = work.slice(base, base + 9);
+    let best = null;
+
+    function dfs(idx, curMelds, curTaatsu, curPairs) {
+      while (idx < 9 && sub[idx] === 0) idx++;
+      if (idx === 9) {
+        const curIso = [];
+        for (let k = 0; k < 9; k++) {
+          for (let c = 0; c < sub[k]; c++) curIso.push(base + k);
+        }
+        // スコア: 面子最優先 > 両面ターツ > 対子 > カンチャン/ペンチャン
+        const ryanmenCount = curTaatsu.filter((t) => t.type === 'ryanmen').length;
+        const score =
+          curMelds.length * 100 +
+          ryanmenCount * 18 +
+          curPairs.length * 15 +
+          (curTaatsu.length - ryanmenCount) * 11;
+        if (!best || score > best.score) {
+          best = {
+            score,
+            melds: curMelds.map((x) => ({ ...x })),
+            taatsu: curTaatsu.map((x) => ({ ...x })),
+            pairs: curPairs.map((x) => ({ ...x })),
+            isolated: curIso,
+          };
+        }
+        return;
+      }
+
+      let branched = false;
+
+      // 順子
+      if (idx <= 6 && sub[idx] >= 1 && sub[idx + 1] >= 1 && sub[idx + 2] >= 1) {
+        sub[idx]--;
+        sub[idx + 1]--;
+        sub[idx + 2]--;
+        curMelds.push({ type: 'shuntsu', tiles: [base + idx, base + idx + 1, base + idx + 2] });
+        dfs(idx, curMelds, curTaatsu, curPairs);
+        curMelds.pop();
+        sub[idx]++;
+        sub[idx + 1]++;
+        sub[idx + 2]++;
+        branched = true;
+      }
+
+      // 刻子
+      if (sub[idx] >= 3) {
+        sub[idx] -= 3;
+        curMelds.push({ type: 'koutsu', tiles: [base + idx, base + idx, base + idx] });
+        dfs(idx, curMelds, curTaatsu, curPairs);
+        curMelds.pop();
+        sub[idx] += 3;
+        branched = true;
+      }
+
+      // 対子
+      if (sub[idx] >= 2) {
+        sub[idx] -= 2;
+        curPairs.push({ type: 'pair', tiles: [base + idx, base + idx] });
+        dfs(idx, curMelds, curTaatsu, curPairs);
+        curPairs.pop();
+        sub[idx] += 2;
+        branched = true;
+      }
+
+      // 両面 / ペンチャン
+      if (idx <= 7 && sub[idx] >= 1 && sub[idx + 1] >= 1) {
+        sub[idx]--;
+        sub[idx + 1]--;
+        const tType = idx === 0 || idx === 7 ? 'penchan' : 'ryanmen';
+        curTaatsu.push({ type: tType, tiles: [base + idx, base + idx + 1] });
+        dfs(idx, curMelds, curTaatsu, curPairs);
+        curTaatsu.pop();
+        sub[idx]++;
+        sub[idx + 1]++;
+        branched = true;
+      }
+
+      // カンチャン
+      if (idx <= 6 && sub[idx] >= 1 && sub[idx + 2] >= 1) {
+        sub[idx]--;
+        sub[idx + 2]--;
+        curTaatsu.push({ type: 'kanchan', tiles: [base + idx, base + idx + 2] });
+        dfs(idx, curMelds, curTaatsu, curPairs);
+        curTaatsu.pop();
+        sub[idx]++;
+        sub[idx + 2]++;
+        branched = true;
+      }
+
+      // 孤立牌としてスキップ（枝刈り: もし何も組めなかったか、複合形探索のため）
+      if (!branched || sub[idx] === 1) {
+        const saved = sub[idx];
+        // 一時的に残したまま次へ進むとcurIsoで拾われる
+        dfs(idx + 1, curMelds, curTaatsu, curPairs);
+        sub[idx] = saved;
+      }
+    }
+
+    dfs(0, [], [], []);
+    if (best) {
+      melds.push(...best.melds);
+      taatsu.push(...best.taatsu);
+      pairs.push(...best.pairs);
+      isolated.push(...best.isolated);
+    }
+  }
+
+  const blockCount = melds.length + taatsu.length + pairs.length;
+  const ryanmenCount = taatsu.filter((t) => t.type === 'ryanmen').length;
+  const badTaatsuCount = taatsu.filter((t) => t.type !== 'ryanmen').length;
+
+  let blockStatus = 'ideal'; // ちょうど5ブロック
+  if (blockCount > 5) blockStatus = 'over'; // 6ブロック以上（ターツオーバー）
+  else if (blockCount < 5) blockStatus = 'under'; // ブロック不足
+
+  return {
+    melds,
+    taatsu,
+    pairs,
+    isolated,
+    blockCount,
+    ryanmenCount,
+    badTaatsuCount,
+    pairCount: pairs.length,
+    blockStatus,
+  };
+}
+
+/**
+ * 13枚の手牌から狙えそうな役・打点ポテンシャルを評価
+ */
+export function evaluateYakuPotential(counts13, options = {}) {
+  const { doraIds = [], redFiveCount = 0, seatWind = 27, roundWind = 27 } = options;
+  const potential = [];
+  let bonusScore = 0;
+
+  // ドラ数
+  let doraCount = redFiveCount;
+  for (const d of doraIds) {
+    doraCount += counts13[d] || 0;
+  }
+  if (doraCount > 0) {
+    potential.push(`ドラ${doraCount}`);
+    bonusScore += doraCount * 1.4;
+  }
+
+  // タンヤオ適性（么九牌が0〜1枚）
+  let yaochuCount = 0;
+  for (let i = 0; i < 34; i++) {
+    if (counts13[i] > 0 && isTerminalOrHonor(i)) {
+      yaochuCount += counts13[i];
+    }
+  }
+  if (yaochuCount === 0) {
+    potential.push('タンヤオ');
+    bonusScore += 1.2;
+  } else if (yaochuCount === 1) {
+    potential.push('タンヤオ狙い');
+    bonusScore += 0.4;
+  }
+
+  // 役牌対子/刻子
+  for (let i = 27; i < 34; i++) {
+    const isYakuhai = isDragon(i) || i === seatWind || i === roundWind;
+    if (isYakuhai && counts13[i] >= 2) {
+      potential.push(counts13[i] >= 3 ? `役牌(${tileToShortLabel(i)})暗刻` : `役牌(${tileToShortLabel(i)})対子`);
+      bonusScore += counts13[i] >= 3 ? 1.5 : 0.7;
+    }
+  }
+
+  // 平和（ピンフ）適性：刻子が少なく順子ベース、役牌雀頭なし
+  const blocks = analyzeBlocks(counts13);
+  const koutsuCount = blocks.melds.filter((m) => m.type === 'koutsu').length;
+  const hasYakuhaiPair = blocks.pairs.some((p) => {
+    const id = p.tiles[0];
+    return isDragon(id) || id === seatWind || id === roundWind;
+  });
+  if (koutsuCount === 0 && !hasYakuhaiPair && blocks.badTaatsuCount === 0 && blocks.ryanmenCount >= 1) {
+    potential.push('平和(ピンフ)');
+    bonusScore += 1.1;
+  }
+
+  // 七対子適性
+  let pairCount = 0;
+  for (let i = 0; i < 34; i++) {
+    if (counts13[i] >= 2) pairCount++;
+  }
+  if (pairCount >= 5) {
+    potential.push('七対子');
+    bonusScore += 0.8;
+  }
+
+  // ホンイツ・チンイツ適性（1スート＋字牌が10枚以上）
+  const suitCounts = [0, 0, 0, 0];
+  for (let i = 0; i < 34; i++) {
+    suitCounts[getSuit(i)] += counts13[i];
+  }
+  for (let s = 0; s < 3; s++) {
+    if (suitCounts[s] >= 10) {
+      potential.push('清一色狙い');
+      bonusScore += 2.0;
+    } else if (suitCounts[s] + suitCounts[3] >= 11 && suitCounts[s] >= 7) {
+      potential.push('混一色狙い');
+      bonusScore += 1.5;
+    }
+  }
+
+  // 一気通貫の種（同一スートで7種以上）
+  for (let s = 0; s < 3; s++) {
+    let uniq = 0;
+    for (let n = 0; n < 9; n++) {
+      if (counts13[s * 9 + n] > 0) uniq++;
+    }
+    if (uniq >= 7) {
+      potential.push('一気通貫の種');
+      bonusScore += 0.7;
+    }
+  }
+
+  return {
+    doraCount,
+    potential,
+    bonusScore,
+  };
+}
+
+/**
+ * 2手先評価（良形率・次巡の平均受け入れ枚数）を計算
+ */
+function evaluateLookahead(counts13, ukeireTiles, totalVisible, shantenAfter, fixedMelds) {
+  if (shantenAfter === 0) {
+    // すでにテンパイ：待ち枚数と良形かどうかを判定
+    const waitCount = ukeireTiles.reduce((sum, u) => sum + u.remaining, 0);
+    const waitKinds = ukeireTiles.filter((u) => u.remaining > 0).length;
+    const isGoodWait = waitKinds >= 2 || waitCount >= 6;
+    return {
+      goodWaitRate: isGoodWait ? 1 : 0,
+      avgNextUkeire: waitCount,
+      waitQuality: waitKinds >= 3 ? '多面張' : waitKinds === 2 && waitCount >= 5 ? '良形(両面等)' : waitCount === 0 ? '空テン' : '愚形(単騎/カン/ペン等)',
+    };
+  }
+
+  if (shantenAfter > 2 || ukeireTiles.length === 0) {
+    return { goodWaitRate: null, avgNextUkeire: null, waitQuality: null };
+  }
+
+  let weightedGood = 0;
+  let weightedNextUkeire = 0;
+  let totalWeight = 0;
+
+  for (const u of ukeireTiles) {
+    if (u.remaining <= 0) continue;
+    counts13[u.id]++;
+    totalVisible[u.id]++;
+
+    // ツモった14枚からベストな打牌を選んだときの次受け入れ枚数
+    let bestNextWait = -1;
+    let bestIsGood = false;
+
+    for (let d = 0; d < 34; d++) {
+      if (counts13[d] === 0) continue;
+      counts13[d]--;
+      const nextSh = calculateShanten(counts13, fixedMelds).shanten;
+      if (nextSh === shantenAfter - 1) {
+        // この打牌で1手進んだ場合の受け入れ枚数
+        let nextCnt = 0;
+        let nextKinds = 0;
+        for (let t = 0; t < 34; t++) {
+          const rem = Math.max(0, 4 - (totalVisible[t] || 0));
+          if (rem === 0) continue;
+          counts13[t]++;
+          if (calculateShanten(counts13, fixedMelds).shanten < nextSh) {
+            nextCnt += rem;
+            nextKinds++;
+          }
+          counts13[t]--;
+        }
+        if (nextCnt > bestNextWait) {
+          bestNextWait = nextCnt;
+          bestIsGood = nextKinds >= 2 || nextCnt >= 6;
+        }
+      }
+      counts13[d]++;
+    }
+
+    counts13[u.id]--;
+    totalVisible[u.id]--;
+
+    if (bestNextWait >= 0) {
+      weightedNextUkeire += bestNextWait * u.remaining;
+      if (bestIsGood) weightedGood += u.remaining;
+      totalWeight += u.remaining;
+    }
+  }
+
+  if (totalWeight === 0) {
+    return { goodWaitRate: null, avgNextUkeire: null, waitQuality: null };
+  }
+
+  return {
+    goodWaitRate: shantenAfter === 1 ? weightedGood / totalWeight : null,
+    avgNextUkeire: weightedNextUkeire / totalWeight,
+    waitQuality: null,
+  };
+}
+
+/**
+ * 14枚の手牌に対する全打牌候補の完全解析
+ *
+ * @param {number[]} counts14 現在の14枚の手牌カウント
+ * @param {object} options
+ *   - externalVisible: 河・ドラ表示牌など手牌外で見えている34要素カウント
+ *   - doraIds: ドラ牌ID配列
+ *   - redFiveIdsInHand: 手牌にある赤5のID配列（例: [4] は赤5mあり）
+ *   - seatWind: 自風 (27..30)
+ *   - roundWind: 場風 (27..30)
+ *   - fixedMelds: 副露数
+ *   - computeLookahead: 2手先（良形率・発展性）も計算するか（デフォルトtrue）
+ */
+export function analyzeHand14(counts14, options = {}) {
+  const {
+    externalVisible = emptyCounts(),
+    doraIds = [],
+    redFiveIdsInHand = [],
+    seatWind = 27,
+    roundWind = 27,
+    fixedMelds = 0,
+    computeLookahead = true,
+  } = options;
+
+  // 全見え枚数（自分の手牌14枚 + 外部見え枚数）
+  // ※どの牌を切ってもその牌は河に行くので「山に残っている枚数」の基準は変わらない
+  const totalVisible = emptyCounts();
+  for (let i = 0; i < 34; i++) {
+    totalVisible[i] = Math.min(4, counts14[i] + (externalVisible[i] || 0));
+  }
+
+  const currentShantenInfo = calculateShanten(counts14, fixedMelds);
+  const currentBlocks = analyzeBlocks(counts14);
+  const candidates = [];
+
+  for (let d = 0; d < 34; d++) {
+    if (counts14[d] === 0) continue;
+
+    counts14[d]--;
+    const ukeire = calculateUkeire(counts14, totalVisible, fixedMelds);
+    const blocksAfter = analyzeBlocks(counts14);
+
+    // 切った牌が赤5かどうか（通常の5があれば通常5を切る前提）
+    const lostRedFive = redFiveIdsInHand.includes(d) && counts14[d] === 0 ? 1 : 0;
+    const redFiveAfter = Math.max(0, redFiveIdsInHand.length - lostRedFive);
+
+    const yaku = evaluateYakuPotential(counts14, {
+      doraIds,
+      redFiveCount: redFiveAfter,
+      seatWind,
+      roundWind,
+    });
+
+    const lookahead = computeLookahead
+      ? evaluateLookahead(counts14, ukeire.ukeireTiles, totalVisible, ukeire.shanten, fixedMelds)
+      : { goodWaitRate: null, avgNextUkeire: null, waitQuality: null };
+
+    const discardedStrength = getIsolatedTileStrength(d, doraIds, seatWind, roundWind);
+    const isDoraDiscard = doraIds.includes(d) || lostRedFive > 0;
+
+    counts14[d]++;
+
+    candidates.push({
+      discard: d,
+      shanten: ukeire.shanten,
+      shantenType: ukeire.shantenDetail.type,
+      ukeireCount: ukeire.ukeireCount,
+      ukeireKinds: ukeire.ukeireKinds,
+      ukeireTiles: ukeire.ukeireTiles,
+      goodWaitRate: lookahead.goodWaitRate,
+      avgNextUkeire: lookahead.avgNextUkeire,
+      waitQuality: lookahead.waitQuality,
+      blocksAfter,
+      yakuPotential: yaku.potential,
+      doraCountAfter: yaku.doraCount,
+      yakuBonus: yaku.bonusScore,
+      isDoraDiscard,
+      discardedStrength,
+    });
+  }
+
+  // 最小シャンテン数を特定
+  const minShanten = Math.min(...candidates.map((c) => c.shanten));
+  const bestMinShantenUkeire = Math.max(
+    ...candidates.filter((c) => c.shanten === minShanten).map((c) => c.ukeireCount)
+  );
+
+  // 各候補に総合評価スコアとグレードを付与
+  for (const c of candidates) {
+    const shantenPenalty = (c.shanten - minShanten) * 1000;
+    const ukeireScore = c.ukeireCount * 10;
+    const goodWaitScore = c.goodWaitRate !== null ? c.goodWaitRate * 18 : 0;
+    const lookaheadScore = c.avgNextUkeire !== null ? c.avgNextUkeire * 0.45 : 0;
+    const doraPenalty = c.isDoraDiscard ? -14 : 0;
+    const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
+    // 同じ受け入れ枚数なら弱い牌（孤立牌スコアが低い牌）を切る方が得
+    const tieBreak = -c.discardedStrength * 0.35;
+
+    c.compositeScore =
+      -shantenPenalty +
+      ukeireScore +
+      goodWaitScore +
+      lookaheadScore +
+      c.yakuBonus * 3.5 +
+      doraPenalty +
+      blockBonus +
+      tieBreak;
+
+    c.ukeireLoss = c.shanten === minShanten ? bestMinShantenUkeire - c.ukeireCount : null;
+    c.isShantenBack = c.shanten > minShanten;
+  }
+
+  // 総合スコア降順ソート
+  candidates.sort((a, b) => b.compositeScore - a.compositeScore);
+
+  const best = candidates[0];
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i];
+    c.rank = i + 1;
+    if (c.isShantenBack) {
+      c.grade = 'back'; // シャンテン戻し
+      c.gradeLabel = 'シャンテン戻し';
+    } else if (i === 0 || (c.ukeireCount === best.ukeireCount && best.compositeScore - c.compositeScore < 2.5)) {
+      c.grade = 'best';
+      c.gradeLabel = '最善手 ◎';
+    } else if (c.ukeireLoss <= 2 && best.compositeScore - c.compositeScore < 22) {
+      c.grade = 'good';
+      c.gradeLabel = '良手 ○';
+    } else if (c.ukeireLoss <= 6) {
+      c.grade = 'ok';
+      c.gradeLabel = 'ロスあり △';
+    } else {
+      c.grade = 'miss';
+      c.gradeLabel = '大きなロス ✕';
+    }
+  }
+
+  return {
+    currentShanten: currentShantenInfo.shanten,
+    currentShantenDetail: currentShantenInfo,
+    isAgari: currentShantenInfo.shanten === -1,
+    minShantenAfterDiscard: minShanten,
+    bestUkeireCount: bestMinShantenUkeire,
+    currentBlocks,
+    bestCandidate: best,
+    candidates,
+  };
+}

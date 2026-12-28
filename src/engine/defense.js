@@ -1,0 +1,488 @@
+/**
+ * 守備（ベタオリ安全度）・押し引き・リーチ判断・鳴き（副露）判断エンジン
+ * 現代麻雀理論（現物→字牌→壁/ノーチャンス→筋→ワンチャンス→無筋）を厳密実装
+ */
+
+import {
+  getNumber,
+  getSuit,
+  isDragon,
+  isHonor,
+  isSimple,
+  isTerminal,
+  isTerminalOrHonor,
+  tileToShortLabel,
+} from './tiles.js';
+import { calculateShanten } from './shanten.js';
+
+/**
+ * 特定の相手（主にリーチ者・仕掛け者）に対する牌1枚の安全度を厳密評価
+ *
+ * @param {number} tileId 評価対象の牌ID (0..33)
+ * @param {object} opponent { genbutsuSet: Set<number>, discards: number[], isRiichi: boolean, seatWind: number }
+ * @param {number[]} visibleCounts 自分から見えている全牌の枚数（自分の手牌＋全員の河＋副露＋ドラ表示牌）
+ * @param {object} opts { doraId, roundWind }
+ * @returns {{ score: number, tier: 'safe'|'high'|'mid'|'warn'|'danger', label: string, reason: string }}
+ */
+export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts = {}) {
+  const { doraId = -1, roundWind = 27 } = opts;
+
+  // 1. 現物（相手の河にある牌＋リーチ宣言後に通った牌）→ 安全度100%
+  if (opponent.genbutsuSet.has(tileId)) {
+    return {
+      score: 100,
+      tier: 'safe',
+      label: '現物',
+      reason: '相手の現物（フリテンにより絶対ロンされない安全度100%の牌）',
+    };
+  }
+
+  const vis = visibleCounts[tileId] || 0;
+
+  // 2. 字牌
+  if (isHonor(tileId)) {
+    const isYakuhaiForOpp =
+      isDragon(tileId) || tileId === opponent.seatWind || tileId === roundWind;
+    if (vis >= 4) {
+      return {
+        score: 96,
+        tier: 'safe',
+        label: '4枚見字',
+        reason: '4枚すべて見えている字牌（国士無双以外に絶対当たらない）',
+      };
+    }
+    if (vis === 3) {
+      return {
+        score: 90,
+        tier: 'high',
+        label: '3枚見字',
+        reason: '3枚見えの字牌（シャンポンにならず単騎にしか当たらない極めて安全な牌）',
+      };
+    }
+    if (vis === 2) {
+      return {
+        score: isYakuhaiForOpp ? 72 : 78,
+        tier: 'high',
+        label: '2枚見字',
+        reason: '2枚見えの字牌（比較的通りやすい安全候補）',
+      };
+    }
+    return {
+      score: isYakuhaiForOpp ? 42 : 56,
+      tier: isYakuhaiForOpp ? 'warn' : 'mid',
+      label: isYakuhaiForOpp ? '生役牌' : '生オタ風',
+      reason: isYakuhaiForOpp
+        ? '1枚も見えていない役牌（シャンポン・単騎で放銃すると高打点リスクあり）'
+        : '生牌のオタ風（両面には当たらないがシャンポン・単騎に注意）',
+    };
+  }
+
+  // 3. 数牌：筋（スジ）と壁（ノーチャンス / ワンチャンス）をチェック
+  const suitBase = getSuit(tileId) * 9;
+  const num = getNumber(tileId);
+  const g = opponent.genbutsuSet;
+
+  // 筋判定
+  let isFullSuji = false;
+  let isHalfSuji = false;
+  if (num <= 3) {
+    isFullSuji = g.has(suitBase + (num + 3 - 1)); // 1->4, 2->5, 3->6
+  } else if (num >= 7) {
+    isFullSuji = g.has(suitBase + (num - 3 - 1)); // 7->4, 8->5, 9->6
+  } else {
+    // 4, 5, 6 は両側が必要
+    const low = g.has(suitBase + (num - 3 - 1));
+    const high = g.has(suitBase + (num + 3 - 1));
+    isFullSuji = low && high;
+    isHalfSuji = (low || high) && !isFullSuji;
+  }
+
+  // 壁（ノーチャンス / ワンチャンス）判定
+  let isNoChance = false;
+  let isOneChance = false;
+  let wallDesc = '';
+  const vAt = (n) => visibleCounts[suitBase + (n - 1)] || 0;
+
+  if (num === 1) {
+    if (vAt(2) >= 4) {
+      isNoChance = true;
+      wallDesc = '2が4枚見え（ノーチャンス）';
+    } else if (vAt(3) >= 4) {
+      isNoChance = true;
+      wallDesc = '3が4枚見え（両面・ペンチャンなし）';
+    } else if (vAt(2) === 3 || vAt(3) === 3) {
+      isOneChance = true;
+      wallDesc = 'ワンチャンス';
+    }
+  } else if (num === 2) {
+    if (vAt(3) >= 4) {
+      isNoChance = true;
+      wallDesc = '3が4枚見え（両面・カンチャンなし）';
+    } else if (vAt(4) >= 4 && vAt(3) >= 3) {
+      isOneChance = true;
+      wallDesc = 'ワンチャンス';
+    } else if (vAt(3) === 3) {
+      isOneChance = true;
+      wallDesc = '3が3枚見え（ワンチャンス）';
+    }
+  } else if (num === 9) {
+    if (vAt(8) >= 4) {
+      isNoChance = true;
+      wallDesc = '8が4枚見え（ノーチャンス）';
+    } else if (vAt(7) >= 4) {
+      isNoChance = true;
+      wallDesc = '7が4枚見え（両面・ペンチャンなし）';
+    } else if (vAt(8) === 3 || vAt(7) === 3) {
+      isOneChance = true;
+      wallDesc = 'ワンチャンス';
+    }
+  } else if (num === 8) {
+    if (vAt(7) >= 4) {
+      isNoChance = true;
+      wallDesc = '7が4枚見え（両面・カンチャンなし）';
+    } else if (vAt(7) === 3) {
+      isOneChance = true;
+      wallDesc = '7が3枚見え（ワンチャンス）';
+    }
+  }
+
+  let score = 20;
+  let label = '無筋';
+  let reason = '';
+
+  if (isNoChance) {
+    score = isTerminal(tileId) ? 88 : 82;
+    label = '壁(安)';
+    reason = `${wallDesc}により順子待ちが否定された高安全牌`;
+  } else if (isFullSuji) {
+    if (num === 1 || num === 9) {
+      score = 80;
+      label = '筋1･9';
+      reason = '端牌の筋（両面待ち否定＋カンチャンなし）で安全度が高い';
+    } else if (num === 2 || num === 8) {
+      score = 70;
+      label = '筋2･8';
+      reason = '2・8の筋（両面待ち否定）。カンチャン・シャンポンには微警戒';
+    } else if (num === 3 || num === 7) {
+      score = 64;
+      label = '筋3･7';
+      reason = '3・7の筋（両面待ち否定）。ペンチャン・カンチャンに微警戒';
+    } else {
+      score = 72;
+      label = '両筋';
+      reason = '両側の筋が通っており両面待ちが完全に否定された牌';
+    }
+  } else if (isOneChance) {
+    score = isTerminal(tileId) ? 66 : 58;
+    label = '壁弱';
+    reason = `${wallDesc}で相手の組み合わせ確率が下がっている牌`;
+  } else if (isHalfSuji) {
+    score = 44;
+    label = '片筋';
+    reason = '片側のみ筋（もう片側の両面待ちが残るため注意が必要）';
+  } else {
+    // 完全無筋
+    if (num === 1 || num === 9) {
+      score = 48;
+      label = '無筋端';
+      reason = '無筋だが端牌（1・9）のため中央牌よりは当たりにくい';
+    } else if (num === 2 || num === 8) {
+      score = 34;
+      label = '無筋28';
+      reason = '無筋の2・8（両面・ペンチャン・カンチャンすべてに当たる危険あり）';
+    } else if (num === 3 || num === 7) {
+      score = 24;
+      label = '危険37';
+      reason = '無筋の3・7（両面待ちの急所になりやすく放銃リスクが高い）';
+    } else {
+      score = 16;
+      label = '超危険';
+      reason = '無筋の中張牌（4・5・6）は最も両面待ちに当たりやすい超危険牌！';
+    }
+  }
+
+  // ドラ・ドラ周辺ペナルティ（現物以外）
+  if (tileId === doraId) {
+    score = Math.max(5, score - 14);
+    if (score < 40) label = 'ドラ危';
+    reason += '（⚠️ドラのため当たると高打点リスク大）';
+  } else if (doraId >= 0 && !isHonor(doraId) && getSuit(tileId) === getSuit(doraId)) {
+    if (Math.abs(getNumber(tileId) - getNumber(doraId)) <= 1 && score < 75) {
+      score = Math.max(8, score - 6);
+    }
+  }
+
+  const tier =
+    score >= 95 ? 'safe' : score >= 70 ? 'high' : score >= 52 ? 'mid' : score >= 32 ? 'warn' : 'danger';
+
+  return { score, tier, label, reason };
+}
+
+/**
+ * 複数の脅威（リーチ者・2副露以上の仕掛け者）に対する各手牌の総合安全度マップを作成
+ */
+export function evaluateHandSafety(uniqueTileIds, threats, visibleCounts, opts = {}) {
+  const safetyMap = new Map();
+  if (!threats || threats.length === 0) {
+    for (const id of uniqueTileIds) {
+      safetyMap.set(id, { score: 100, tier: 'safe', label: '', reason: '現在、強い警戒相手はいません' });
+    }
+    return safetyMap;
+  }
+
+  for (const id of uniqueTileIds) {
+    let worst = null;
+    for (const opp of threats) {
+      const ev = evaluateTileSafetyAgainst(id, opp, visibleCounts, opts);
+      // リーチ者より非リーチ仕掛け者（2副露）は脅威度を少し緩める
+      const adjustedScore = opp.isRiichi ? ev.score : Math.min(100, ev.score + 18);
+      const item = { ...ev, score: adjustedScore, targetName: opp.name };
+      if (!worst || item.score < worst.score) {
+        worst = item;
+      }
+    }
+    safetyMap.set(id, worst);
+  }
+  return safetyMap;
+}
+
+/**
+ * 押し引き（PUSH / MAWASHI / BETAORI）を現代麻雀の期待値基準で総合判定
+ */
+export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
+  const { isDealer = false, doraCount = 0, turn = 8, isRiichi = false } = opts;
+
+  if (!threats || threats.length === 0) {
+    return {
+      stance: 'NORMAL',
+      stanceLabel: '通常進行（牌効率重視）',
+      summary: '他家からリーチ等の強い攻撃は来ていません。牌効率と打点バランスを最大化して先制を目指しましょう。',
+      recommendedDiscard: analysis.bestCandidate.discard,
+      safestDiscards: [],
+    };
+  }
+
+  const riichiThreats = threats.filter((t) => t.isRiichi);
+  const hasDealerRiichi = riichiThreats.some((t) => t.isDealer);
+  const best = analysis.bestCandidate;
+
+  // 安全度順ランキング
+  const safestDiscards = [...safetyMap.entries()]
+    .map(([id, info]) => ({ id, ...info }))
+    .sort((a, b) => b.score - a.score);
+
+  const safest = safestDiscards[0];
+  const bestSafety = safetyMap.get(best.discard) || { score: 50, label: '' };
+
+  if (isRiichi) {
+    return {
+      stance: 'PUSH',
+      stanceLabel: 'リーチ中（全ツッパ）',
+      summary: 'すでにリーチ宣言済みのため、ツモ切りで勝負を続けます。',
+      recommendedDiscard: best.discard,
+      safestDiscards: safestDiscards.slice(0, 3),
+    };
+  }
+
+  // 押し引きスコア計算（プラスなら押し寄り、マイナスならオリ寄り）
+  const sh = best.shanten;
+  const isGoodWait = best.shanten === 0 ? (best.ukeireKinds >= 2 || best.ukeireCount >= 6) : (best.goodWaitRate ?? 0) >= 0.55;
+  const highValue = doraCount >= 2 || isDealer || (doraCount >= 1 && best.yakuPotential.length >= 2);
+
+  let stance = 'BETAORI';
+  let stanceLabel = '🛡️ ベタオリ推奨';
+  let summary = '';
+  let recommendedDiscard = safest ? safest.id : best.discard;
+
+  if (riichiThreats.length === 0) {
+    // 副露警戒のみ（リーチなし）
+    if (sh <= 1) {
+      stance = 'PUSH';
+      stanceLabel = '⚔️ 押し有利（対仕掛け）';
+      summary = '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制リーチを目指しましょう。';
+      recommendedDiscard = best.discard;
+    } else {
+      stance = 'MAWASHI';
+      stanceLabel = '⚖️ バランス進行';
+      summary = '相手が仕掛けを進めています。こちらはまだ2シャンテン以上のため、受け入れを保ちつつ安全度の高い牌から切る意識が大切です。';
+      recommendedDiscard = best.discard;
+    }
+  } else if (sh === 0) {
+    // 自分がテンパイ！
+    if (isGoodWait || highValue || bestSafety.score >= 70) {
+      stance = 'PUSH';
+      stanceLabel = '⚔️ 押し推奨（テンパイ勝負）';
+      summary = isGoodWait
+        ? `こちらは良形テンパイ（残り${best.ukeireCount}枚）！現代麻雀の期待値では、良形テンパイなら相手リーチに対しても押し有利です。`
+        : `高打点（または親番・安全牌切り）のテンパイのため、期待値的に押して勝負する価値が高い局面です。`;
+      recommendedDiscard = best.discard;
+    } else if (hasDealerRiichi && doraCount === 0 && bestSafety.score < 35) {
+      stance = 'BETAORI';
+      stanceLabel = '🛡️ ベタオリ推奨（親リーチ対愚形安手）';
+      summary = `親リーチに対してこちらは愚形・安手テンパイで無筋の危険牌を切る必要があります。ここは安全牌（${tileToShortLabel(safest.id)}：${safest.label}）でオリるのが無難です。`;
+      recommendedDiscard = safest.id;
+    } else {
+      stance = 'MAWASHI';
+      stanceLabel = '⚖️ 押し引き境界（テンパイ）';
+      summary = `愚形テンパイ対リーチの微妙な境界です。押すなら ${tileToShortLabel(best.discard)}切り、安全に引くなら ${tileToShortLabel(safest.id)}（${safest.label}）です。`;
+      recommendedDiscard = bestSafety.score >= 45 ? best.discard : safest.id;
+    }
+  } else if (sh === 1) {
+    // イーシャンテン
+    if (bestSafety.score >= 70) {
+      stance = 'MAWASHI';
+      stanceLabel = '⚖️ 安全に押し（好形1シャンテン）';
+      summary = `最善の ${tileToShortLabel(best.discard)} は安全度が高め（${bestSafety.label}）なので、リスクを抑えながらテンパイを目指せます！`;
+      recommendedDiscard = best.discard;
+    } else if (highValue && isGoodWait && turn <= 12 && riichiThreats.length === 1) {
+      stance = 'MAWASHI';
+      stanceLabel = '⚖️ 回し打ち・勝負検討';
+      summary = `こちらは高打点の良形イーシャンテン。完全無筋で勝負する手もありますが、安全牌（${tileToShortLabel(safest.id)}：${safest.label}）で形を崩さず回せるか確認しましょう。`;
+      recommendedDiscard = bestSafety.score >= 35 ? best.discard : safest.id;
+    } else {
+      stance = 'BETAORI';
+      stanceLabel = '🛡️ ベタオリ推奨（1シャンテン対リーチ）';
+      summary = `相手のリーチに対し、イーシャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を切るのは期待値マイナスになりやすいです。最も安全な **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう！`;
+      recommendedDiscard = safest.id;
+    }
+  } else {
+    // 2シャンテン以下 → ほぼ100%ベタオリ！
+    stance = 'BETAORI';
+    stanceLabel = '🛡️ 完全ベタオリ推奨';
+    summary = `相手がリーチしているのにこちらはまだ${sh}シャンテン。ここから無筋を押すのは大幅なマイナスです。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう！`;
+    recommendedDiscard = safest.id;
+  }
+
+  return {
+    stance,
+    stanceLabel,
+    summary,
+    recommendedDiscard,
+    safestDiscards: safestDiscards.slice(0, 4),
+  };
+}
+
+/**
+ * テンパイ時のリーチ vs ダマテン判断
+ */
+export function evaluateRiichiDecision(bestCandidate, opts = {}) {
+  const { doraCount = 0, hasNaturalYaku = false, opponentRiichiCount = 0, isDealer = false } = opts;
+  const isGoodWait = bestCandidate.ukeireKinds >= 2 || bestCandidate.ukeireCount >= 6;
+
+  if (!hasNaturalYaku) {
+    return {
+      recommend: 'RIICHI',
+      label: '🔴 即リーチ推奨（役なし）',
+      reason: 'ダマテンでは役がなくロンできません。即リーチでアガリと裏ドラ・一発を狙いましょう！',
+    };
+  }
+
+  if (doraCount >= 3 && hasNaturalYaku && opponentRiichiCount === 0) {
+    return {
+      recommend: 'DAMA',
+      label: '🤫 ダマテン有力（満貫確定級）',
+      reason: 'すでに役あり＋ドラ3枚以上の満貫クラス！リーチで相手を警戒させず、出アガリ率を高めるダマテンも非常に強力です。',
+    };
+  }
+
+  if (opponentRiichiCount === 0) {
+    return {
+      recommend: 'RIICHI',
+      label: '🔴 先制即リーチ推奨',
+      reason: isGoodWait
+        ? '良形先制テンパイ！現代麻雀では先制リーチで打点アップ＆他家をオリさせる期待値が圧倒的に高いです。'
+        : '先制テンパイなら愚形でも基本は即リーチがセオリー。相手の手を止めて1人旅に持ち込みましょう。',
+    };
+  }
+
+  if (isGoodWait || isDealer || doraCount >= 1) {
+    return {
+      recommend: 'RIICHI',
+      label: '🔴 追いかけリーチ推奨',
+      reason: '先制リーチ相手でも良形・打点ありなら追いかけリーチでめくり合うのが期待値プラスです。',
+    };
+  }
+
+  return {
+    recommend: 'DAMA',
+    label: '🤫 ダマテン検討（対先制リーチ）',
+    reason: '相手が先制リーチ中でこちらは愚形・安手のため、危険牌を引いたらオリられるダマテンも有力な選択です。',
+  };
+}
+
+/**
+ * 鳴き（ポン・チー）の推奨判断
+ */
+export function evaluateCallDecision(closedCounts, openMelds, callOption, opts = {}) {
+  const { doraId = -1, seatWind = 27, roundWind = 27, turn = 6, opponentRiichiCount = 0 } = opts;
+  const currentSh = calculateShanten(closedCounts, openMelds.length).shanten;
+
+  // 鳴いた後の手牌（1枚切る前提）での最小シャンテン数を計算
+  const afterCounts = closedCounts.slice();
+  for (const id of callOption.consumeIds) afterCounts[id]--;
+  let minShAfter = 99;
+  for (let d = 0; d < 34; d++) {
+    if (afterCounts[d] === 0) continue;
+    afterCounts[d]--;
+    const sh = calculateShanten(afterCounts, openMelds.length + 1).shanten;
+    if (sh < minShAfter) minShAfter = sh;
+    afterCounts[d]++;
+  }
+
+  const improvesShanten = minShAfter < currentSh;
+  const tileId = callOption.targetTileId;
+  const isYakuhaiPon =
+    callOption.type === 'pon' && (isDragon(tileId) || tileId === seatWind || tileId === roundWind);
+
+  // 喰いタン可能性
+  const allTanyaoPossible =
+    callOption.meldTiles.every((t) => isSimple(t)) &&
+    openMelds.every((m) => m.tiles.every((t) => isSimple(t)));
+
+  // ドラ枚数
+  let doraTotal = 0;
+  if (doraId >= 0) {
+    doraTotal += closedCounts[doraId] || 0;
+    if (tileId === doraId) doraTotal++;
+  }
+
+  if (opponentRiichiCount > 0 && minShAfter > 0) {
+    return {
+      recommend: 'SKIP',
+      label: '⏭️ スルー推奨（相手リーチ中）',
+      reason: '相手がリーチ中で鳴いてもテンパイしないため、手牌を短くするとベタオリできなくなります。基本スルーが安全です。',
+    };
+  }
+
+  if (isYakuhaiPon && (improvesShanten || turn >= 5)) {
+    return {
+      recommend: 'CALL',
+      label: `📣 ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
+      reason: `役牌（${tileToShortLabel(tileId)}）が確定し、アガリ速度が大きく上がります！現代麻雀では役牌ポンで先手を取るのが非常に強力です。`,
+    };
+  }
+
+  if (minShAfter === 0 && (isYakuhaiPon || allTanyaoPossible || openMelds.length > 0)) {
+    return {
+      recommend: 'CALL',
+      label: `📣 ${callOption.type === 'pon' ? 'ポン' : 'チー'}推奨（即テンパイ！）`,
+      reason: '鳴けば即テンパイ！役が成立するならスピード優先で仕掛けてアガリを取りに行きましょう。',
+    };
+  }
+
+  if (improvesShanten && doraTotal >= 2 && (allTanyaoPossible || openMelds.length > 0)) {
+    return {
+      recommend: 'CALL',
+      label: `📣 ${callOption.type === 'pon' ? 'ポン' : 'チー'}有力（ドラ${doraTotal}・速度重視）`,
+      reason: `ドラが${doraTotal}枚あり鳴いても高打点が見込めます。スピードを上げて先制アガリを狙う価値が高いです。`,
+    };
+  }
+
+  return {
+    recommend: 'SKIP',
+    label: '⏭️ スルー推奨（門前重視）',
+    reason: improvesShanten
+      ? '鳴くとリーチ・平和などの門前役が消え、守備力も下がります。ここはスルーして門前リーチを目指す方が期待値が高いです。'
+      : '鳴いてもシャンテン数が進まないため、わざわざ手牌を短くするメリットがありません。スルーがセオリーです。',
+  };
+}
