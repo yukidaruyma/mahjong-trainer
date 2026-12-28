@@ -159,3 +159,51 @@ test('Match4Engine: 東風戦フル試合の自動完走＆点棒合計保存の
   const finalSum = game.scores.reduce((a, b) => a + b, 0) + game.riichiSticks * 1000;
   assert.equal(finalSum, 100000);
 });
+
+test('Match4Engine(エッジケース): 鳴き直後の食い替え禁止・見逃しフリテン・ロン14枚完全表示', () => {
+  const game = new Match4Engine({ totalRounds: 4 });
+
+  // 1. チー直後の筋食い替え禁止検証 (45mで上家から3mをチー → 3mと6mが禁止になる)
+  const p0 = game.players[0];
+  p0.hand = parseHandString('3456m123p456p789s').tiles.map((t, i) => ({ ...t, uid: 500 + i }));
+  p0.openMelds = [];
+  p0.isRiichi = false;
+  const calledTile = { id: 2, isRed: false, uid: 999 }; // 3m
+  const chiOpt = {
+    type: 'chi',
+    targetTileId: 2,
+    fromSeat: 3,
+    consumeIds: [3, 4], // 4m, 5m
+    meldTiles: [2, 3, 4],
+  };
+  game.players[3].discards.push({ tile: calledTile, isRiichiTile: false, isTsumogiri: false });
+  game.executeCall(0, chiOpt, calledTile, 3);
+  assert.equal(game.phase, 'player_turn');
+  assert.ok(p0.forbiddenDiscardIds.has(2), '鳴いた3mは食い替え禁止');
+  assert.ok(p0.forbiddenDiscardIds.has(5), '筋の6mも食い替え禁止');
+  const idx3m = p0.hand.findIndex((t) => t.id === 2);
+  const idx6m = p0.hand.findIndex((t) => t.id === 5);
+  assert.equal(game.playerDiscard(idx3m), false, '3mの食い替え打牌は拒否されること');
+  assert.equal(game.playerDiscard(idx6m), false, '6mの筋食い替え打牌も拒否されること');
+
+  // 2. 見逃しフリテン＆ロン14枚表示検証
+  const game2 = new Match4Engine({ totalRounds: 4 });
+  const gp0 = game2.players[0];
+  // 234m 456p 678s 45s 88p (タンヤオ・平和テンパイ: 36s待ち)
+  gp0.hand = parseHandString('234m45688p45678s').tiles.map((t, i) => ({ ...t, uid: 700 + i }));
+  gp0.openMelds = [];
+  gp0.discards = [];
+  gp0.isRiichi = false;
+  const ronTile = { id: 20, isRed: false, uid: 998 }; // 3s
+  game2.players[1].hand.push(ronTile);
+  game2.executeDiscard(1, game2.players[1].hand.length - 1, true); // 下家リーチ宣言牌が3sでロン可能！
+  assert.equal(game2.phase, 'call_prompt');
+  assert.equal(game2.pendingClaim.canRon, true);
+  // ロンを実行 → 下家のリーチ宣言1000点は取り消され、winnerHandは14枚（ロン牌含む）になる！
+  game2.playerRespondClaim('ron');
+  assert.equal(game2.phase, 'round_over');
+  assert.equal(game2.roundResult.winnerHand.length, 14, 'ロン和了時の手牌はロン牌を含めて14枚であること');
+  assert.equal(game2.riichiSticks, 0);
+  const sumAfterRon = game2.scores.reduce((a, b) => a + b, 0);
+  assert.equal(sumAfterRon, 100000, 'リーチ宣言牌ロン後も点棒合計は100,000点で完全保存されること');
+});

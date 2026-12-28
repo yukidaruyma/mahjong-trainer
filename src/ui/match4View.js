@@ -25,6 +25,8 @@ export class Match4View {
     this.onCoachContextUpdate = onCoachContextUpdate;
 
     this.guideMode = true; // ガイドON（平時：受け入れ枚数 / 危険時：安全度バッジ＆押し引きバナー）
+    this.confirmTapMode = typeof window !== 'undefined' && window.innerWidth <= 900;
+    this.selectedIndex = null;
     this.speed = 'normal';
     this.cpuTimer = null;
     this.isActiveTab = false;
@@ -85,7 +87,7 @@ export class Match4View {
     };
   }
 
-  pushCoachContext(announce = false) {
+  pushCoachContext(announce = false, openDrawer = false) {
     const g = this.game;
     const p = g.players[0];
     const threats = g.getThreatsFor(0);
@@ -104,6 +106,7 @@ export class Match4View {
         lastDiscard: this.lastPlayerDiscard,
       },
       announce,
+      openDrawer,
     });
   }
 
@@ -204,16 +207,19 @@ export class Match4View {
         }
 
         const disabledInRiichi = p.isRiichi && tile.uid !== p.lastDrawnUid;
+        const forbiddenKuikae = p.justCalled && p.forbiddenDiscardIds && p.forbiddenDiscardIds.has(tile.id);
+        const isLocked = disabledInRiichi || forbiddenKuikae;
+        const isConfirmSelected = isMyTurn && this.confirmTapMode && this.selectedIndex === idx;
         return renderTileButtonHtml(tile, {
           size: 'md',
           index: idx,
           isTsumoGap: isLastDrawn,
           isDora: tile.id === g.doraId,
-          badge,
-          badgeType,
-          selected: g.riichiArmed && candMap.get(tile.id)?.shanten === 0,
-          clickable: isMyTurn && !disabledInRiichi,
-          dataAttr: 'data-m4-discard',
+          badge: forbiddenKuikae ? '禁' : badge,
+          badgeType: forbiddenKuikae ? 'miss' : badgeType,
+          selected: (g.riichiArmed && candMap.get(tile.id)?.shanten === 0) || isConfirmSelected,
+          clickable: isMyTurn && !isLocked,
+          dataAttr: `data-m4-discard ${isLocked ? 'data-disabled-tile="1"' : ''}`,
         });
       })
       .join('');
@@ -256,12 +262,15 @@ export class Match4View {
       if (g.playerCanTsumo) {
         btns.push('<button type="button" class="btn btn-gold" data-m4-tsumo>🎉 ツモ和了！</button>');
       }
-      if (!p.isRiichi && p.openMelds.length === 0 && g.scores[0] >= 1000 && g.playerAnalysis?.minShantenAfterDiscard === 0) {
+      if (!p.isRiichi && p.openMelds.length === 0 && g.scores[0] >= 1000 && g.playerAnalysis?.minShantenAfterDiscard === 0 && !g.playerCanTsumo) {
         btns.push(
           `<button type="button" class="btn ${g.riichiArmed ? 'btn-gold' : 'btn-danger'} btn-sm" data-m4-riichi>
             ${g.riichiArmed ? '🔴 リーチ宣言中（テンパイ打牌を選択 / クリックで取消）' : '🔴 リーチを宣言する'}
           </button>`
         );
+      }
+      if (p.isRiichi && !g.playerCanTsumo) {
+        btns.push('<button type="button" class="btn btn-primary btn-sm" data-m4-tsumogiri>⏭️ ツモ切り（リーチ中）</button>');
       }
       if (btns.length > 0) {
         actionBarHtml = `
@@ -296,6 +305,22 @@ export class Match4View {
       `;
     }
 
+    // 待ち牌＆フリテン表示
+    const waits = g.getWaitDetailsForSeat(0);
+    const isFuriten = waits.length > 0 && g.isSeatFuriten(0);
+    const waitsBarHtml =
+      waits.length > 0
+        ? `
+          <div class="waits-bar">
+            <strong style="font-size:11.5px;color:var(--gold);">🎯 現在の待ち（計${waits.reduce((s, w) => s + w.remaining, 0)}枚）:</strong>
+            <div class="flex-row" style="gap:5px;">
+              ${waits.map((w) => `<span class="wait-pill">${renderTileSvg(w.id, { size: 'xs' })}<span>残${w.remaining}</span></span>`).join('')}
+            </div>
+            ${isFuriten ? '<span class="pill" style="background:#e11d48;color:#fff;font-size:11px;">⚠️ フリテン（ツモのみ可）</span>' : ''}
+          </div>
+        `
+        : '';
+
     return `
       <div class="m4-my-area ${isMyTurn ? 'is-turn' : ''}">
         <div class="flex-between mb-8">
@@ -311,7 +336,9 @@ export class Match4View {
               g.phase === 'cpu_thinking'
                 ? `⏳ ${g.players[g.currentSeat].name} が思考中...`
                 : isMyTurn
-                ? hasThreat && this.guideMode
+                ? this.confirmTapMode && this.selectedIndex !== null && p.hand[this.selectedIndex]
+                  ? `👆 「${tileToShortLabel(p.hand[this.selectedIndex].id, p.hand[this.selectedIndex].isRed)}」を選択中 — もう1回タップで打牌`
+                  : hasThreat && this.guideMode
                   ? '🛡️ 相手警戒中：牌の上のバッジは「安全度」を表示しています'
                   : '切る牌をクリックしてください'
                 : ''
@@ -324,6 +351,7 @@ export class Match4View {
           ${myRiverHtml || '<span class="muted-text" style="font-size:10.5px;">まだ打牌なし</span>'}
         </div>
 
+        ${waitsBarHtml}
         ${actionBarHtml}
         ${pushFoldBanner}
 
@@ -369,7 +397,10 @@ export class Match4View {
         .map((y) => `<span class="pill pill--gold">${y.name} (${y.han}翻)</span>`)
         .join(' ');
       const handStrip = r.winnerHand
-        .map((t) => renderTileSvg(t.id, { isRed: t.isRed, size: 'sm', isDora: t.id === g.doraId }))
+        .map(
+          (t) =>
+            `<span style="${t.isWinTile ? 'margin-left:8px;outline:2px solid var(--gold);border-radius:5px;' : ''}">${renderTileSvg(t.id, { isRed: t.isRed, size: 'sm', isDora: t.id === g.doraId })}</span>`
+        )
         .join('');
       const meldsStrip = r.winnerMelds
         .map(
@@ -453,7 +484,10 @@ export class Match4View {
           <div class="flex-row">
             <button type="button" class="btn btn-primary btn-sm" data-m4-new-match>🔄 新しい東風戦</button>
             <button type="button" class="btn btn-outline btn-sm ${this.guideMode ? 'is-active' : ''}" data-m4-toggle-guide>
-              ${this.guideMode ? '🛡️ 押し引き・安全度ガイド: ON' : '🎯 実戦モード（ガイドOFF）'}
+              ${this.guideMode ? '🛡️ 押し引き・安全度: ON' : '🎯 実戦モード'}
+            </button>
+            <button type="button" class="btn btn-outline btn-sm ${this.confirmTapMode ? 'is-active' : ''}" data-m4-toggle-confirm title="ONにすると2回タップで打牌します（誤タップ防止）">
+              ${this.confirmTapMode ? '👆 2タップ確認: ON' : '👆 1タップ打牌'}
             </button>
             <select id="m4-speed-select" class="text-input" style="width:auto;padding:5px 9px;font-size:12px;">
               <option value="fast" ${this.speed === 'fast' ? 'selected' : ''}>CPU速度: 速い</option>
@@ -512,36 +546,69 @@ export class Match4View {
   }
 
   bindEvents() {
+    const executePlayerDiscard = (idx) => {
+      const p = this.game.players[0];
+      const snapTile = p.hand[idx];
+      const snapHand = p.hand.map((t) => ({ ...t }));
+      const snapAnalysis = this.game.playerAnalysis;
+      const snapTurn = this.game.turnNumber;
+      const snapMatch4 = this.buildMatch4CoachPayload();
+      this.selectedIndex = null;
+      if (this.game.playerDiscard(idx)) {
+        if (snapTile && snapAnalysis) {
+          this.lastPlayerDiscard = {
+            turn: snapTurn,
+            tileId: snapTile.id,
+            analysis: snapAnalysis,
+            context: {
+              handTiles: snapHand,
+              doraIndicator: this.game.doraIndicator.id,
+              turn: snapTurn,
+              match4: snapMatch4,
+            },
+          };
+        }
+        this.render();
+        this.scheduleCpuIfNeeded();
+      } else {
+        this.render();
+      }
+    };
+
     this.container.querySelectorAll('[data-m4-discard]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.dataset.disabledTile === '1') return;
         const idx = Number(btn.dataset.index);
-        const p = this.game.players[0];
-        const snapTile = p.hand[idx];
-        const snapHand = p.hand.map((t) => ({ ...t }));
-        const snapAnalysis = this.game.playerAnalysis;
-        const snapTurn = this.game.turnNumber;
-        const snapMatch4 = this.buildMatch4CoachPayload();
-        if (this.game.playerDiscard(idx)) {
-          if (snapTile && snapAnalysis) {
-            this.lastPlayerDiscard = {
-              turn: snapTurn,
-              tileId: snapTile.id,
-              analysis: snapAnalysis,
-              context: {
-                handTiles: snapHand,
-                doraIndicator: this.game.doraIndicator.id,
-                turn: snapTurn,
-                match4: snapMatch4,
-              },
-            };
+        if (this.confirmTapMode && !this.game.players[0].isRiichi) {
+          if (this.selectedIndex === idx) {
+            executePlayerDiscard(idx);
+          } else {
+            this.selectedIndex = idx;
+            this.render();
           }
-          this.render();
-          this.scheduleCpuIfNeeded();
         } else {
-          this.render();
+          executePlayerDiscard(idx);
         }
       });
     });
+
+    const tsumogiriBtn = this.container.querySelector('[data-m4-tsumogiri]');
+    if (tsumogiriBtn) {
+      tsumogiriBtn.addEventListener('click', () => {
+        const p = this.game.players[0];
+        const idx = p.hand.findIndex((t) => t.uid === p.lastDrawnUid);
+        executePlayerDiscard(idx >= 0 ? idx : p.hand.length - 1);
+      });
+    }
+
+    const confirmBtn = this.container.querySelector('[data-m4-toggle-confirm]');
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', () => {
+        this.confirmTapMode = !this.confirmTapMode;
+        this.selectedIndex = null;
+        this.render();
+      });
+    }
 
     const riichiBtn = this.container.querySelector('[data-m4-riichi]');
     if (riichiBtn) {
@@ -611,7 +678,7 @@ export class Match4View {
 
     this.container.querySelectorAll('[data-m4-ask-coach]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.pushCoachContext(true);
+        this.pushCoachContext(true, true);
       });
     });
   }

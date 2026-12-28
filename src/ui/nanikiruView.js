@@ -72,7 +72,7 @@ export class NanikiruTrainer {
     this.pushCoachContext(false);
   }
 
-  pushCoachContext(announce = false) {
+  pushCoachContext(announce = false, openDrawer = false) {
     const p = this.getCurrentProblem();
     this.onCoachContextUpdate({
       source: 'nanikiru',
@@ -85,6 +85,7 @@ export class NanikiruTrainer {
         turn: p.turn,
       },
       announce,
+      openDrawer,
     });
   }
 
@@ -102,7 +103,7 @@ export class NanikiruTrainer {
     this.saveProgress();
 
     this.render();
-    this.pushCoachContext(true);
+    this.pushCoachContext(true, false);
   }
 
   render() {
@@ -202,6 +203,7 @@ export class NanikiruTrainer {
               <p style="margin:6px 0 0;">${p.explanation}</p>
             </div>
             <div class="flex-row">
+              <button type="button" class="btn btn-outline btn-sm" data-nk-ask-coach>💬 AIコーチに聞く</button>
               <button type="button" class="btn btn-outline btn-sm" data-nk-retry>もう1回</button>
               <button type="button" class="btn btn-gold btn-sm" data-nk-select="${nextProblem.id}">次の問題へ →</button>
             </div>
@@ -294,10 +296,18 @@ export class NanikiruTrainer {
         if (!filtered.some((x) => x.id === this.currentProblemId)) {
           this.currentProblemId = filtered[0].id;
           this.prepareProblem();
+          this.pushCoachContext(false, false);
         }
         this.render();
       });
     });
+
+    const askNk = this.container.querySelector('[data-nk-ask-coach]');
+    if (askNk) {
+      askNk.addEventListener('click', () => {
+        this.pushCoachContext(true, true);
+      });
+    }
 
     this.container.querySelectorAll('[data-nk-select]').forEach((btn) => {
       btn.addEventListener('click', () => {

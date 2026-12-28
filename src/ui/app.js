@@ -327,9 +327,9 @@ class MahjongTrainerApp {
     if (ctx.announce) {
       const autoText = explainAnalysis(ctx.analysis, ctx.chosenDiscardId, ctx.context);
       this.appendMessage('ai', `【局面解説：${ctx.label}】\n${autoText}`);
-      if (window.innerWidth <= 1120 && this.openCoachDrawer) {
-        this.openCoachDrawer();
-      }
+    }
+    if (ctx.openDrawer && window.innerWidth <= 1120 && this.openCoachDrawer) {
+      this.openCoachDrawer();
     }
   }
 

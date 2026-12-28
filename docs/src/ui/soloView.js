@@ -38,6 +38,8 @@ export class SoloTrainer {
     this.onCoachContextUpdate = onCoachContextUpdate;
 
     this.guideMode = true; // ガイドON（受け入れ枚数バッジ＋5ブロック視覚分解表示）
+    this.confirmTapMode = typeof window !== 'undefined' && window.innerWidth <= 900;
+    this.selectedIndex = null;
     this.useRedFives = true;
     this.isDealer = true;
     this.isCustomMode = false;
@@ -104,6 +106,7 @@ export class SoloTrainer {
     this.isRiichi = false;
     this.riichiArmed = false;
     this.riichiTurn = null;
+    this.selectedIndex = null;
     this.status = 'playing'; // 'playing' | 'won' | 'exhausted'
     this.winEval = null;
     this.lastFeedback = null;
@@ -111,7 +114,7 @@ export class SoloTrainer {
 
     this.recomputeAnalysis();
     this.render();
-    this.pushCoachContext(null, true);
+    this.pushCoachContext(null, false, false);
   }
 
   loadCustomHand(handStr, doraStr) {
@@ -149,6 +152,7 @@ export class SoloTrainer {
     this.isRiichi = false;
     this.riichiArmed = false;
     this.riichiTurn = null;
+    this.selectedIndex = null;
     this.status = 'playing';
     this.winEval = null;
     this.lastFeedback = {
@@ -159,7 +163,7 @@ export class SoloTrainer {
 
     this.recomputeAnalysis();
     this.render();
-    this.pushCoachContext(null, true);
+    this.pushCoachContext(null, false, false);
   }
 
   getExternalVisibleCounts() {
@@ -184,7 +188,7 @@ export class SoloTrainer {
     });
   }
 
-  pushCoachContext(chosenDiscardId = null, announce = false) {
+  pushCoachContext(chosenDiscardId = null, announce = false, openDrawer = false) {
     const reviewItem = this.reviewIndex !== null ? this.discards[this.reviewIndex] : null;
     const analysis = reviewItem ? reviewItem.analysisSnapshot : this.analysis;
     const handTiles = reviewItem ? reviewItem.handSnapshot : this.hand;
@@ -220,7 +224,72 @@ export class SoloTrainer {
         lastDiscard: lastDiscardPayload,
       },
       announce,
+      openDrawer,
     });
+  }
+
+  /**
+   * 1手戻す（Undo）：直前に切った牌の局面に完全復元（練習時の誤タップ・別ルート検証用）
+   */
+  undoLastDiscard() {
+    if (this.discards.length === 0) return;
+    const prev = this.discards.pop();
+    // 次のツモがすでに引かれていたら山に戻す
+    if (this.status === 'playing' && this.hand.length === 14) {
+      const drawnIdx = this.hand.findIndex((t) => t.uid === this.tsumoUid);
+      if (drawnIdx >= 0) {
+        this.wall.unshift(this.hand[drawnIdx]);
+      }
+    }
+    this.hand = prev.handSnapshot.map((t) => ({ ...t }));
+    this.tsumoUid = prev.tsumoUidSnapshot;
+    this.turn = prev.turn;
+    this.isRiichi = prev.wasRiichiBefore;
+    this.riichiArmed = false;
+    if (!this.isRiichi) this.riichiTurn = null;
+    this.status = 'playing';
+    this.winEval = null;
+    this.reviewIndex = null;
+    this.selectedIndex = null;
+    this.lastFeedback = {
+      type: 'info',
+      text: `↩️ ${this.turn}巡目の打牌前に戻しました。別の牌を試してみましょう！`,
+    };
+    this.recomputeAnalysis();
+    this.render();
+    this.pushCoachContext(null, false, false);
+  }
+
+  /**
+   * 現在の待ち牌一覧を取得（リーチ中、またはテンパイ候補選択時）
+   */
+  getCurrentWaitsInfo() {
+    if (this.status !== 'playing') return null;
+    if (this.isRiichi) {
+      // ツモ牌を除いた13枚の待ちを計算（＝ツモ切りしたときの待ち）
+      const tsumoTile = this.hand.find((t) => t.uid === this.tsumoUid);
+      if (!tsumoTile) return null;
+      const cand = this.analysis.candidates.find((c) => c.discard === tsumoTile.id);
+      if (!cand || cand.shanten !== 0) return null;
+      return {
+        label: 'リーチ待ち牌',
+        waits: cand.ukeireTiles.filter((u) => u.remaining >= 0),
+        totalRemaining: cand.ukeireCount,
+      };
+    }
+    if (this.analysis.minShantenAfterDiscard === 0) {
+      const targetTile = this.selectedIndex !== null ? this.hand[this.selectedIndex] : null;
+      const cand =
+        (targetTile && this.analysis.candidates.find((c) => c.discard === targetTile.id && c.shanten === 0)) ||
+        this.analysis.candidates.find((c) => c.shanten === 0);
+      if (!cand) return null;
+      return {
+        label: `${tileToShortLabel(cand.discard)}切り時の待ち牌`,
+        waits: cand.ukeireTiles,
+        totalRemaining: cand.ukeireCount,
+      };
+    }
+    return null;
   }
 
   declareTsumoWin() {
@@ -260,6 +329,9 @@ export class SoloTrainer {
       return;
     }
 
+    const wasRiichiBefore = this.isRiichi;
+    let isRiichiDeclarationTile = false;
+
     // リーチ宣言準備中（riichiArmed）はテンパイを維持できる牌であればどれでも切れる
     if (this.riichiArmed) {
       const targetTile = this.hand[idx];
@@ -276,10 +348,13 @@ export class SoloTrainer {
       this.isRiichi = true;
       this.riichiTurn = this.turn;
       this.riichiArmed = false;
+      isRiichiDeclarationTile = true;
     }
 
     this.reviewIndex = null;
+    this.selectedIndex = null;
     const handSnapshot = this.hand.map((t) => ({ ...t }));
+    const tsumoUidSnapshot = this.tsumoUid;
     const analysisSnapshot = this.analysis;
     const discarded = this.hand.splice(idx, 1)[0];
     const chosenCand = analysisSnapshot.candidates.find((c) => c.discard === discarded.id);
@@ -289,6 +364,9 @@ export class SoloTrainer {
       tile: discarded,
       turn: this.turn,
       handSnapshot,
+      tsumoUidSnapshot,
+      wasRiichiBefore,
+      isRiichiTile: isRiichiDeclarationTile,
       analysisSnapshot,
       chosenCandidate: chosenCand,
       bestCandidate: bestCand,
@@ -442,6 +520,7 @@ export class SoloTrainer {
           }
         }
         const isTenpaiDiscard = this.riichiArmed && !isReview && cand && cand.shanten === 0;
+        const isConfirmSelected = !isReview && this.confirmTapMode && this.selectedIndex === idx;
         const disabledInRiichi = !isReview && this.isRiichi && tile.uid !== this.tsumoUid;
         return renderTileButtonHtml(tile, {
           size: 'lg',
@@ -450,9 +529,9 @@ export class SoloTrainer {
           isDora: tile.id === this.doraId,
           badge,
           badgeType,
-          selected: (isReview && tile.id === activeChosenId) || isTenpaiDiscard,
+          selected: (isReview && tile.id === activeChosenId) || isTenpaiDiscard || isConfirmSelected,
           clickable: !isReview && this.status === 'playing' && !disabledInRiichi,
-          dataAttr: 'data-solo-discard',
+          dataAttr: `data-solo-discard ${disabledInRiichi ? 'data-disabled-tile="1"' : ''}`,
         });
       })
       .join('');
@@ -465,7 +544,7 @@ export class SoloTrainer {
             .map((d, i) => {
               const sym = GRADE_SYMBOL[d.chosenCandidate.grade] || '・';
               return `
-                <button type="button" class="river-item ${this.reviewIndex === i ? 'is-reviewing' : ''}" data-review-idx="${i}" title="${d.turn}巡目: ${tileToShortLabel(d.tile.id)}切り (${d.chosenCandidate.gradeLabel}) — クリックで当時の局面を再現">
+                <button type="button" class="river-item ${this.reviewIndex === i ? 'is-reviewing' : ''} ${d.isRiichiTile ? 'is-riichi-river' : ''}" data-review-idx="${i}" title="${d.turn}巡目: ${tileToShortLabel(d.tile.id)}切り${d.isRiichiTile ? '【リーチ宣言牌】' : ''} (${d.chosenCandidate.gradeLabel}) — クリックで当時の局面を再現">
                   ${renderTileSvg(d.tile.id, { isRed: d.tile.isRed, size: 'sm', isDora: d.tile.id === this.doraId })}
                   <span class="river-grade-dot grade-${d.chosenCandidate.grade}">${sym}</span>
                 </button>
@@ -555,16 +634,20 @@ export class SoloTrainer {
         <div class="flex-between">
           <div class="flex-row">
             <button type="button" class="btn btn-primary btn-sm" data-solo-new>🔄 新しい配牌</button>
+            <button type="button" class="btn btn-outline btn-sm" data-solo-undo ${this.discards.length === 0 ? 'disabled style="opacity:0.45;cursor:not-allowed;"' : ''}>↩️ 1手戻す</button>
             <select id="solo-preset-select" class="text-input" style="width:auto;padding:5px 9px;font-size:12px;" title="牌効率の集中特訓モードを選べます">
               <option value="random" ${this.dealPreset === 'random' ? 'selected' : ''}>🎲 ランダム配牌（標準）</option>
               <option value="iishanten" ${this.dealPreset === 'iishanten' ? 'selected' : ''}>⚡ イーシャンテン集中特訓</option>
               <option value="sixblock" ${this.dealPreset === 'sixblock' ? 'selected' : ''}>🧩 6ブロック整理特訓</option>
             </select>
             <button type="button" class="btn btn-outline btn-sm ${this.guideMode ? 'is-active' : ''}" data-solo-toggle-guide>
-              ${this.guideMode ? '💡 ガイド表示: ON' : '🎯 実戦採点モード（ヒントOFF）'}
+              ${this.guideMode ? '💡 ガイド: ON' : '🎯 実戦採点'}
+            </button>
+            <button type="button" class="btn btn-outline btn-sm ${this.confirmTapMode ? 'is-active' : ''}" data-solo-toggle-confirm title="ONにすると1回目で牌を選択し、2回目のタップで打牌します（誤タップ防止）">
+              ${this.confirmTapMode ? '👆 2タップ確認: ON' : '👆 1タップ打牌'}
             </button>
             <button type="button" class="btn btn-outline btn-sm" data-solo-toggle-dealer>
-              ${this.isDealer ? '👑 親（東家）' : '🙋 子（南家）'}
+              ${this.isDealer ? '👑 親' : '🙋 子'}
             </button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-open-custom-hand">
               ✏️ 自由手牌
@@ -605,9 +688,9 @@ export class SoloTrainer {
           <div class="river-grid">${riverHtml}</div>
         </div>
 
-        <!-- アクション（アガリ・リーチ） -->
+        <!-- アクション（アガリ・リーチ・リーチ中ツモ切り） -->
         ${
-          !isReview && this.status === 'playing' && (this.analysis.isAgari || canRiichi)
+          !isReview && this.status === 'playing' && (this.analysis.isAgari || canRiichi || this.isRiichi)
             ? `
           <div class="flex-row mb-8" style="justify-content:center;">
             ${
@@ -616,16 +699,37 @@ export class SoloTrainer {
                 : ''
             }
             ${
-              canRiichi
+              canRiichi && !this.analysis.isAgari
                 ? `<button type="button" class="btn ${this.riichiArmed ? 'btn-gold' : 'btn-danger'} btn-sm" data-solo-riichi>
                     ${this.riichiArmed ? '🔴 リーチ宣言中（テンパイになる牌を選んで切る / クリックで取消）' : '🔴 リーチを宣言する（次にテンパイ打牌を選択）'}
                   </button>`
+                : ''
+            }
+            ${
+              this.isRiichi && !this.analysis.isAgari
+                ? '<button type="button" class="btn btn-primary btn-sm" data-solo-tsumogiri>⏭️ ツモ切り（リーチ中）</button>'
                 : ''
             }
           </div>
         `
             : ''
         }
+
+        <!-- テンパイ待ち牌バー -->
+        ${(() => {
+          if (isReview) return '';
+          const wi = this.getCurrentWaitsInfo();
+          if (!wi || wi.waits.length === 0) return '';
+          const tilesHtml = wi.waits
+            .map((w) => `<span class="wait-pill">${renderTileSvg(w.id, { size: 'xs' })}<span>残${w.remaining}</span></span>`)
+            .join('');
+          return `
+            <div class="waits-bar">
+              <strong style="font-size:11.5px;color:var(--gold);">🎯 ${wi.label}（計${wi.totalRemaining}枚）:</strong>
+              <div class="flex-row" style="gap:5px;">${tilesHtml}</div>
+            </div>
+          `;
+        })()}
 
         <!-- 5ブロック視覚分解（ガイドONまたは振り返り時） -->
         ${this.guideMode || isReview ? this.renderBlockVisualizer(activeAnalysis.currentBlocks) : ''}
@@ -639,7 +743,11 @@ export class SoloTrainer {
             isReview
               ? '⏪ 振り返りモード中：右のAIコーチパネルで当時の打牌について質問できます'
               : this.status === 'playing'
-              ? '切る牌をクリックしてください（一番右の少し離れた牌がツモ牌です）'
+              ? this.confirmTapMode && this.selectedIndex !== null
+                ? `👆 「${tileToShortLabel(this.hand[this.selectedIndex].id, this.hand[this.selectedIndex].isRed)}」を選択中 — もう一度タップすると切ります`
+                : this.confirmTapMode
+                ? '切る牌を1回タップして確認 → もう一度タップで打牌します'
+                : '切る牌をクリックしてください（一番右の少し離れた牌がツモ牌です）'
               : '局が終了しました。「新しい配牌」で次の局を始めましょう！'
           }
         </div>
@@ -703,10 +811,42 @@ export class SoloTrainer {
   bindEvents() {
     this.container.querySelectorAll('[data-solo-discard]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.dataset.disabledTile === '1') return;
         const idx = Number(btn.dataset.index);
-        this.discardByIndex(idx);
+        if (this.confirmTapMode && !this.isRiichi) {
+          if (this.selectedIndex === idx) {
+            this.discardByIndex(idx);
+          } else {
+            this.selectedIndex = idx;
+            this.render();
+          }
+        } else {
+          this.discardByIndex(idx);
+        }
       });
     });
+
+    const tsumogiriBtn = this.container.querySelector('[data-solo-tsumogiri]');
+    if (tsumogiriBtn) {
+      tsumogiriBtn.addEventListener('click', () => {
+        const idx = this.hand.findIndex((t) => t.uid === this.tsumoUid);
+        this.discardByIndex(idx >= 0 ? idx : this.hand.length - 1);
+      });
+    }
+
+    const undoBtn = this.container.querySelector('[data-solo-undo]');
+    if (undoBtn) {
+      undoBtn.addEventListener('click', () => this.undoLastDiscard());
+    }
+
+    const confirmBtn = this.container.querySelector('[data-solo-toggle-confirm]');
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', () => {
+        this.confirmTapMode = !this.confirmTapMode;
+        this.selectedIndex = null;
+        this.render();
+      });
+    }
 
     this.container.querySelectorAll('[data-solo-new]').forEach((btn) => {
       btn.addEventListener('click', () => this.startNewRound());
@@ -764,7 +904,7 @@ export class SoloTrainer {
       el.addEventListener('click', () => {
         this.reviewIndex = Number(el.dataset.reviewIdx);
         this.render();
-        this.pushCoachContext(this.discards[this.reviewIndex].tile.id, true);
+        this.pushCoachContext(this.discards[this.reviewIndex].tile.id, true, true);
       });
     });
 
@@ -773,14 +913,14 @@ export class SoloTrainer {
       exitRev.addEventListener('click', () => {
         this.reviewIndex = null;
         this.render();
-        this.pushCoachContext(null, false);
+        this.pushCoachContext(null, false, false);
       });
     }
 
     const askBtn = this.container.querySelector('[data-ask-coach-now]');
     if (askBtn) {
       askBtn.addEventListener('click', () => {
-        this.pushCoachContext(this.reviewIndex !== null ? this.discards[this.reviewIndex].tile.id : null, true);
+        this.pushCoachContext(this.reviewIndex !== null ? this.discards[this.reviewIndex].tile.id : null, true, true);
       });
     }
 

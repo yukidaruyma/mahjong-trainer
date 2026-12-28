@@ -87,6 +87,9 @@ export class Match4Engine {
         riichiTurn: null,
         ippatsuAvailable: false,
         justCalled: false,
+        forbiddenDiscardIds: new Set(),
+        tempFuriten: false,
+        riichiFuriten: false,
         lastDrawnUid: null,
       };
     });
@@ -162,8 +165,11 @@ export class Match4Engine {
     const sh = calculateShanten(closedCounts, p.openMelds.length).shanten;
     if (sh !== -1) return null;
 
-    // ロン時のフリテンチェック（自分の河に待ち牌が1枚でもあればロン不可）
+    // ロン時のフリテンチェック（現物フリテン・同巡フリテン・リーチ後フリテン）
     if (!isTsumo && extraTile) {
+      if (p.tempFuriten || p.riichiFuriten) {
+        return null;
+      }
       const waitIds = this.getWaitTileIds(seat);
       const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
       if (waitIds.some((w) => myDiscardIds.has(w))) {
@@ -220,6 +226,43 @@ export class Match4Engine {
   }
 
   /**
+   * プレイヤーがフリテン状態か判定（河に待ち牌あり / 同巡フリテン / リーチ後フリテン）
+   */
+  isSeatFuriten(seat) {
+    const p = this.players[seat];
+    if (p.tempFuriten || p.riichiFuriten) return true;
+    const waitIds = this.getWaitTileIds(seat);
+    if (waitIds.length === 0) return false;
+    const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
+    return waitIds.some((w) => myDiscardIds.has(w));
+  }
+
+  /**
+   * 座席 `seat` の現在の待ち牌と残り枚数を取得（13枚またはリーチ中の確認用）
+   */
+  getWaitDetailsForSeat(seat) {
+    const p = this.players[seat];
+    const vis = this.getVisibleCountsFor(seat);
+    // ツモ番(14枚)の場合は直前の13枚ベースではなく、リーチ中ならツモ牌を除いた13枚で算出
+    const baseTiles = p.hand.length % 3 === 2
+      ? p.hand.filter((t) => t.uid !== p.lastDrawnUid)
+      : p.hand;
+    if (baseTiles.length % 3 !== 1) return [];
+    const counts = tilesToCounts(baseTiles);
+    if (calculateShanten(counts, p.openMelds.length).shanten !== 0) return [];
+    const waits = [];
+    for (let t = 0; t < 34; t++) {
+      if (counts[t] >= 4) continue;
+      counts[t]++;
+      if (calculateShanten(counts, p.openMelds.length).shanten === -1) {
+        waits.push({ id: t, remaining: Math.max(0, 4 - (vis[t] || 0)) });
+      }
+      counts[t]--;
+    }
+    return waits;
+  }
+
+  /**
    * 座席 `seat` に1枚ツモらせてターン開始
    */
   drawForSeat(seat) {
@@ -233,6 +276,8 @@ export class Match4Engine {
     p.hand.push(drawn);
     p.lastDrawnUid = drawn.uid;
     p.justCalled = false;
+    p.forbiddenDiscardIds.clear();
+    p.tempFuriten = false; // 自分のツモ番で同巡フリテン解消
     this.currentSeat = seat;
     if (seat === this.dealerSeat) {
       this.turnNumber = Math.max(1, p.discards.length + 1);
@@ -357,6 +402,15 @@ export class Match4Engine {
       return false;
     }
 
+    // 鳴き直後の食い替え禁止
+    if (p.justCalled && p.forbiddenDiscardIds.has(tile.id)) {
+      this.lastTurnFeedback = {
+        type: 'warn',
+        text: `鳴いた直後に ${tileToShortLabel(tile.id)} を切るのは「食い替え」にあたるため禁止です！別の牌を切ってください。`,
+      };
+      return false;
+    }
+
     // リーチ宣言直後はテンパイ維持打牌のみ許可
     if (this.riichiArmed) {
       const cand = this.playerAnalysis.candidates.find((c) => c.discard === tile.id);
@@ -438,6 +492,8 @@ export class Match4Engine {
       if (p.isRiichi) p.ippatsuAvailable = false;
     }
 
+    p.justCalled = false;
+    p.forbiddenDiscardIds.clear();
     p.discards.push({ tile, isRiichiTile: declareRiichi, isTsumogiri });
     // 本人の現物に追加＋すでにリーチしている全員の現物（リーチ後フリテン現物）にも追加
     p.genbutsuSet.add(tile.id);
@@ -445,16 +501,16 @@ export class Match4Engine {
       if (other.isRiichi) other.genbutsuSet.add(tile.id);
     }
 
-    // 1. 他家のロン判定（ダブロン時は上家優先の頭ハネで簡潔に処理）
+    // 1. 他家のロン判定（ダブロン時は上家優先の頭ハネ）
     const order = [(seat + 1) % 4, (seat + 2) % 4, (seat + 3) % 4];
     for (const s of order) {
       const ronEval = this.checkWinForSeat(s, tile, false);
       if (ronEval) {
         if (s === 0) {
-          // あなたにロン選択肢を提示（ポン・チーとまとめて提示）
           this.pendingClaim = {
             discarder: seat,
             tile,
+            declareRiichiOnDiscard: declareRiichi,
             canRon: true,
             ronEval,
             ponOption: this.getPonOption(0, tile, seat),
@@ -468,8 +524,15 @@ export class Match4Engine {
           this.phase = 'call_prompt';
           return;
         } else {
-          // CPUはロン可能なら即ロン
-          this.finishByWin(s, seat, ronEval, false);
+          // リーチ宣言牌がロンされた場合はリーチ不成立（供託1,000点を取り消す）
+          if (declareRiichi) {
+            p.isRiichi = false;
+            p.ippatsuAvailable = false;
+            this.scores[seat] += 1000;
+            this.riichiSticks = Math.max(0, this.riichiSticks - 1);
+            if (seat === 0) this.matchStats.playerRiichiCount = Math.max(0, this.matchStats.playerRiichiCount - 1);
+          }
+          this.finishByWin(s, seat, ronEval, false, tile);
           return;
         }
       }
@@ -597,6 +660,18 @@ export class Match4Engine {
       calledTileId: calledTile.id,
     });
     p.justCalled = true;
+    p.forbiddenDiscardIds = new Set([calledTile.id]);
+    // チー時の筋食い替え禁止（例: 45で3をチーした場合、6の食い替えも禁止）
+    if (callOpt.type === 'chi') {
+      const nums = callOpt.meldTiles.map((id) => getNumber(id)).sort((a, b) => a - b);
+      const suitBase = getSuit(calledTile.id) * 9;
+      const calledNum = getNumber(calledTile.id);
+      if (calledNum === nums[0] && nums[2] < 9) {
+        p.forbiddenDiscardIds.add(suitBase + nums[2]); // nums[2]+1 の牌ID (0-indexedなので+nums[2])
+      } else if (calledNum === nums[2] && nums[0] > 1) {
+        p.forbiddenDiscardIds.add(suitBase + nums[0] - 2); // nums[0]-1 の牌ID
+      }
+    }
     p.lastDrawnUid = null;
     this.currentSeat = seat;
 
@@ -621,8 +696,20 @@ export class Match4Engine {
     this.pendingClaim = null;
 
     if (action === 'ron' && claim.canRon) {
-      this.finishByWin(0, claim.discarder, claim.ronEval, false);
+      if (claim.declareRiichiOnDiscard) {
+        const dp = this.players[claim.discarder];
+        dp.isRiichi = false;
+        dp.ippatsuAvailable = false;
+        this.scores[claim.discarder] += 1000;
+        this.riichiSticks = Math.max(0, this.riichiSticks - 1);
+      }
+      this.finishByWin(0, claim.discarder, claim.ronEval, false, claim.tile);
       return true;
+    }
+    // ロン可能だったのに見逃した場合はフリテン設定
+    if (claim.canRon) {
+      this.players[0].tempFuriten = true;
+      if (this.players[0].isRiichi) this.players[0].riichiFuriten = true;
     }
     if (action === 'pon' && claim.ponOption) {
       this.executeCall(0, claim.ponOption, claim.tile, claim.discarder);
@@ -725,7 +812,11 @@ export class Match4Engine {
     });
 
     const threats = this.getThreatsFor(seat);
-    let chosenTileId = analysis.bestCandidate.discard;
+    // CPUも食い替え禁止牌を避けて切る
+    const validCandidates = p.justCalled
+      ? analysis.candidates.filter((c) => !p.forbiddenDiscardIds.has(c.discard))
+      : analysis.candidates;
+    let chosenTileId = (validCandidates[0] || analysis.bestCandidate).discard;
     let shouldRiichi = false;
 
     if (threats.length > 0) {
@@ -740,10 +831,7 @@ export class Match4Engine {
         isRiichi: false,
       });
 
-      // スタイルによる微調整：守備型は厳格にオリ、攻め型は1シャンテンでも少し押す
-      if (pf.stance === 'BETAORI' || (p.style === 'defensive' && pf.stance === 'MAWASHI')) {
-        chosenTileId = pf.recommendedDiscard;
-      } else {
+      if (!p.justCalled || !p.forbiddenDiscardIds.has(pf.recommendedDiscard)) {
         chosenTileId = pf.recommendedDiscard;
       }
     }
@@ -768,7 +856,7 @@ export class Match4Engine {
     return true;
   }
 
-  finishByWin(winnerSeat, loserSeat, winEval, isTsumo) {
+  finishByWin(winnerSeat, loserSeat, winEval, isTsumo, ronTileObj = null) {
     this.matchStats.roundsPlayed++;
     if (this.players[0].openMelds.length > 0) this.matchStats.playerCallRounds++;
     if (winnerSeat === 0) this.matchStats.playerWins++;
@@ -803,6 +891,12 @@ export class Match4Engine {
       `🎉 ${winner.name} が${isTsumo ? 'ツモ' : `${this.players[loserSeat].name}からロン`}和了！（${winEval.points.text}）`
     );
 
+    // ロン和了時はロン牌もアガリ手に含めて14枚完全表示にする
+    const winnerHand = winner.hand.map((t) => ({ ...t }));
+    if (!isTsumo && ronTileObj) {
+      winnerHand.push({ ...ronTileObj, isWinTile: true });
+    }
+
     const dealerContinues = winnerSeat === this.dealerSeat;
     this.roundResult = {
       type: isTsumo ? 'tsumo' : 'ron',
@@ -813,7 +907,7 @@ export class Match4Engine {
       riichiBonus,
       honbaBonus,
       dealerContinues,
-      winnerHand: winner.hand.map((t) => ({ ...t })),
+      winnerHand,
       winnerMelds: winner.openMelds.map((m) => ({ ...m })),
     };
 
