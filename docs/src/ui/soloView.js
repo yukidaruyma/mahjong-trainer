@@ -102,6 +102,7 @@ export class SoloTrainer {
     this.discards = []; // { tile, turn, handSnapshot, analysisSnapshot, chosenCandidate }
     this.turn = 1;
     this.isRiichi = false;
+    this.riichiArmed = false;
     this.riichiTurn = null;
     this.status = 'playing'; // 'playing' | 'won' | 'exhausted'
     this.winEval = null;
@@ -146,6 +147,7 @@ export class SoloTrainer {
     this.discards = [];
     this.turn = 5;
     this.isRiichi = false;
+    this.riichiArmed = false;
     this.riichiTurn = null;
     this.status = 'playing';
     this.winEval = null;
@@ -248,14 +250,32 @@ export class SoloTrainer {
   discardByIndex(idx) {
     if (this.status !== 'playing') return;
     if (idx < 0 || idx >= this.hand.length) return;
-    // リーチ中はツモ切りのみ
+    // リーチ宣言完了後（次巡以降）はツモ切りのみ
     if (this.isRiichi && this.hand[idx].uid !== this.tsumoUid) {
       this.lastFeedback = {
         type: 'warn',
-        text: 'リーチ宣言後はツモ切り（一番右の牌）のみ切れます！',
+        text: 'リーチ中はツモ切り（一番右の牌）のみ切れます！',
       };
       this.render();
       return;
+    }
+
+    // リーチ宣言準備中（riichiArmed）はテンパイを維持できる牌であればどれでも切れる
+    if (this.riichiArmed) {
+      const targetTile = this.hand[idx];
+      const cand = this.analysis.candidates.find((c) => c.discard === targetTile.id);
+      if (!cand || cand.shanten !== 0) {
+        this.lastFeedback = {
+          type: 'warn',
+          text: 'リーチ宣言するには、テンパイを維持できる牌（浮き上がっている牌）を切ってください！',
+        };
+        this.render();
+        return;
+      }
+      // この打牌でリーチ成立（次のツモ番からツモ切り固定）
+      this.isRiichi = true;
+      this.riichiTurn = this.turn;
+      this.riichiArmed = false;
     }
 
     this.reviewIndex = null;
@@ -421,6 +441,8 @@ export class SoloTrainer {
             badgeType = cand.grade;
           }
         }
+        const isTenpaiDiscard = this.riichiArmed && !isReview && cand && cand.shanten === 0;
+        const disabledInRiichi = !isReview && this.isRiichi && tile.uid !== this.tsumoUid;
         return renderTileButtonHtml(tile, {
           size: 'lg',
           index: idx,
@@ -428,8 +450,8 @@ export class SoloTrainer {
           isDora: tile.id === this.doraId,
           badge,
           badgeType,
-          selected: isReview && tile.id === activeChosenId,
-          clickable: !isReview && this.status === 'playing',
+          selected: (isReview && tile.id === activeChosenId) || isTenpaiDiscard,
+          clickable: !isReview && this.status === 'playing' && !disabledInRiichi,
           dataAttr: 'data-solo-discard',
         });
       })
@@ -595,7 +617,9 @@ export class SoloTrainer {
             }
             ${
               canRiichi
-                ? '<button type="button" class="btn btn-danger btn-sm" data-solo-riichi>🔴 リーチを宣言する（次にテンパイ打牌を選択）</button>'
+                ? `<button type="button" class="btn ${this.riichiArmed ? 'btn-gold' : 'btn-danger'} btn-sm" data-solo-riichi>
+                    ${this.riichiArmed ? '🔴 リーチ宣言中（テンパイになる牌を選んで切る / クリックで取消）' : '🔴 リーチを宣言する（次にテンパイ打牌を選択）'}
+                  </button>`
                 : ''
             }
           </div>
@@ -717,12 +741,16 @@ export class SoloTrainer {
     const riichiBtn = this.container.querySelector('[data-solo-riichi]');
     if (riichiBtn) {
       riichiBtn.addEventListener('click', () => {
-        this.isRiichi = true;
-        this.riichiTurn = this.turn;
-        this.lastFeedback = {
-          type: 'good',
-          text: '🔴 リーチ宣言！テンパイになる牌を切って待ちましょう。',
-        };
+        this.riichiArmed = !this.riichiArmed;
+        this.lastFeedback = this.riichiArmed
+          ? {
+              type: 'good',
+              text: '🔴 リーチ宣言準備！浮き上がっている「テンパイ維持牌」から好きな牌を切ってリーチを確定してください。',
+            }
+          : {
+              type: 'info',
+              text: 'リーチ宣言をキャンセルしました。',
+            };
         this.render();
       });
     }
