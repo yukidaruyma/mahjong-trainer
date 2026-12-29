@@ -325,8 +325,19 @@ export class StudyView {
 
         <div class="score-result-box">
           <div class="muted-text">${this.calcDealer ? '親' : '子'}・${this.calcTsumo ? 'ツモ' : 'ロン'}・${this.calcHan}翻 ${this.calcHan >= 5 ? '' : `${this.calcFu}符`} ${pts.limitName ? `【${pts.limitName}】` : ''}</div>
-          <div class="score-big">${pts.text}</div>
-          <div style="font-size:12px;color:var(--text-sub);">合計収入：${pts.total.toLocaleString()}点</div>
+          ${
+            this.calcHan < 5 &&
+            ((this.calcFu === 20 && (!this.calcTsumo || this.calcHan === 1)) ||
+              (this.calcFu === 25 && this.calcHan === 1))
+              ? `<div class="score-big" style="font-size:18px;color:var(--text-sub);">ルール上存在しない組み合わせ</div>
+                 <div style="font-size:12px;color:var(--text-sub);">${
+                   this.calcFu === 20
+                     ? '※20符は平和ツモ（2翻以上）専用の符です'
+                     : '※25符（七対子）は2翻以上のみ存在します'
+                 }</div>`
+              : `<div class="score-big">${pts.text}</div>
+                 <div style="font-size:12px;color:var(--text-sub);">合計収入：${pts.total.toLocaleString()}点</div>`
+          }
         </div>
 
         <h4 style="margin:14px 0 8px;">点数早見表（${this.calcDealer ? '親' : '子'}・${this.calcTsumo ? 'ツモ' : 'ロン'}）</h4>

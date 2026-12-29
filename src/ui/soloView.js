@@ -122,13 +122,22 @@ export class SoloTrainer {
     if (parsed.tiles.length !== 14) {
       throw new Error(`手牌はちょうど14枚で入力してください（現在 ${parsed.tiles.length}枚）`);
     }
+    for (let id = 0; id < 34; id++) {
+      if (parsed.counts[id] > 4) {
+        throw new Error(`同じ牌（${tileToShortLabel(id)}）は4枚までしか入れられません（現在 ${parsed.counts[id]}枚）`);
+      }
+    }
     const doraParsed = parseHandString(doraStr || '4m');
     if (doraParsed.tiles.length < 1) {
       throw new Error('ドラ表示牌を1枚指定してください（例: 4m）');
     }
+    const doraIndId = doraParsed.tiles[0].id;
+    if (parsed.counts[doraIndId] >= 4) {
+      throw new Error(`手牌に4枚ある牌（${tileToShortLabel(doraIndId)}）はドラ表示牌に指定できません`);
+    }
 
     this.isCustomMode = true;
-    this.doraIndicator = { id: doraParsed.tiles[0].id, isRed: false, uid: -1 };
+    this.doraIndicator = { id: doraIndId, isRed: false, uid: -1 };
     this.doraId = getDoraFromIndicator(this.doraIndicator.id);
     this.hand = parsed.tiles.map((t, i) => ({ ...t, uid: 1000 + i }));
     this.tsumoUid = this.hand[this.hand.length - 1].uid;
@@ -235,8 +244,8 @@ export class SoloTrainer {
   undoLastDiscard() {
     if (this.discards.length === 0) return;
     const prev = this.discards.pop();
-    // 次のツモがすでに引かれていたら山に戻す
-    if (this.status === 'playing' && this.hand.length === 14) {
+    // 次のツモがすでに引かれていたら山に戻す（アガリ直後のUndoも含む）
+    if ((this.status === 'playing' || this.status === 'won') && this.hand.length === 14) {
       const drawnIdx = this.hand.findIndex((t) => t.uid === this.tsumoUid);
       if (drawnIdx >= 0) {
         this.wall.unshift(this.hand[drawnIdx]);
@@ -254,7 +263,7 @@ export class SoloTrainer {
     this.selectedIndex = null;
     this.lastFeedback = {
       type: 'info',
-      text: `↩️ ${this.turn}巡目の打牌前に戻しました。別の牌を試してみましょう！`,
+      text: `${this.turn}巡目の打牌前に戻しました。別の牌を試してみましょう。`,
     };
     this.recomputeAnalysis();
     this.render();
@@ -791,14 +800,14 @@ export class SoloTrainer {
         <div style="text-align:center;font-size:11.5px;color:rgba(255,255,255,0.75);margin-top:4px;">
           ${
             isReview
-              ? '⏪ 振り返りモード中：右のAIコーチパネルで当時の打牌について質問できます'
+              ? '振り返りモード中：右の解説パネルで当時の打牌について質問できます'
               : this.status === 'playing'
-              ? this.confirmTapMode && this.selectedIndex !== null
-                ? `👆 「${tileToShortLabel(this.hand[this.selectedIndex].id, this.hand[this.selectedIndex].isRed)}」を選択中 — もう一度タップすると切ります`
+              ? this.confirmTapMode && this.selectedIndex !== null && this.hand[this.selectedIndex]
+                ? `「${tileToShortLabel(this.hand[this.selectedIndex].id, this.hand[this.selectedIndex].isRed)}」を選択中 — もう一度タップすると切ります`
                 : this.confirmTapMode
                 ? '切る牌を1回タップして確認 → もう一度タップで打牌します'
                 : '切る牌をクリックしてください（一番右の少し離れた牌がツモ牌です）'
-              : '局が終了しました。「新しい配牌」で次の局を始めましょう！'
+              : '局が終了しました。「新しい配牌」で次の局を始めましょう。'
           }
         </div>
       </div>
@@ -931,7 +940,7 @@ export class SoloTrainer {
         this.lastFeedback = this.riichiArmed
           ? {
               type: 'good',
-              text: '🔴 リーチ宣言準備！浮き上がっている「テンパイ維持牌」から好きな牌を切ってリーチを確定してください。',
+              text: 'リーチ宣言準備：浮き上がっているテンパイ維持牌から好きな牌を切ってリーチを確定してください。',
             }
           : {
               type: 'info',

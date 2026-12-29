@@ -227,11 +227,15 @@ export class Match4Engine {
 
   /**
    * プレイヤーがフリテン状態か判定（河に待ち牌あり / 同巡フリテン / リーチ後フリテン）
+   * ※13枚状態・14枚（ツモ番）状態のどちらから呼ばれても正確に判定する
    */
   isSeatFuriten(seat) {
     const p = this.players[seat];
     if (p.tempFuriten || p.riichiFuriten) return true;
-    const waitIds = this.getWaitTileIds(seat);
+    const waitIds =
+      p.hand.length % 3 === 2
+        ? this.getWaitDetailsForSeat(seat).map((w) => w.id)
+        : this.getWaitTileIds(seat);
     if (waitIds.length === 0) return false;
     const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
     return waitIds.some((w) => myDiscardIds.has(w));
@@ -303,6 +307,8 @@ export class Match4Engine {
     const extVis = vis.map((v, i) => Math.max(0, v - counts[i]));
     const redIds = p.hand.filter((t) => t.isRed).map((t) => t.id);
 
+    const forbidden = p.justCalled && p.forbiddenDiscardIds.size > 0 ? p.forbiddenDiscardIds : null;
+
     this.playerAnalysis = analyzeHand14(counts, {
       externalVisible: extVis,
       doraIds: [this.doraId],
@@ -310,12 +316,18 @@ export class Match4Engine {
       seatWind: p.seatWind,
       roundWind: this.roundWind,
       fixedMelds: p.openMelds.length,
+      openMelds: p.openMelds,
+      forbiddenDiscards: forbidden,
       computeLookahead: true,
     });
 
-    const uniqueIds = [...new Set(p.hand.map((t) => t.id))];
+    const allUniqueIds = [...new Set(p.hand.map((t) => t.id))];
+    const legalUniqueIds =
+      forbidden && allUniqueIds.some((id) => !forbidden.has(id))
+        ? allUniqueIds.filter((id) => !forbidden.has(id))
+        : allUniqueIds;
     const threats = this.getThreatsFor(0);
-    this.playerSafetyMap = evaluateHandSafety(uniqueIds, threats, vis, {
+    this.playerSafetyMap = evaluateHandSafety(legalUniqueIds, threats, vis, {
       doraId: this.doraId,
       roundWind: this.roundWind,
     });
@@ -334,6 +346,7 @@ export class Match4Engine {
       doraCount,
       turn: this.turnNumber,
       isRiichi: p.isRiichi,
+      isMenzen: p.openMelds.length === 0,
     });
 
     // リーチ可能チェック
@@ -432,28 +445,28 @@ export class Match4Engine {
       this.matchStats.pushFoldChecks++;
       const pf = this.playerPushFold;
       if (pf.stance === 'BETAORI') {
-        if (safety.score >= 70 || tile.id === pf.recommendedDiscard) {
+        if (safety && (safety.score >= 70 || tile.id === pf.recommendedDiscard)) {
           this.matchStats.pushFoldMatches++;
           this.lastTurnFeedback = {
             type: 'good',
-            text: `🛡️ ナイス守備！${tileToShortLabel(tile.id)}（${safety.label}）でしっかりリスクを回避しました。`,
+            text: `ナイス守備：${tileToShortLabel(tile.id)}（${safety.label}）でリスクを回避しました。`,
           };
         } else {
           this.lastTurnFeedback = {
             type: 'miss',
-            text: `⚠️ 危険牌（${tileToShortLabel(tile.id)}：${safety.label}）を切りました。ベタオリ推奨局面では ${tileToShortLabel(pf.recommendedDiscard)} が最安全でした。`,
+            text: `危険牌（${tileToShortLabel(tile.id)}：${safety ? safety.label : '無筋'}）を切りました。ベタオリ推奨局面では ${tileToShortLabel(pf.recommendedDiscard)} が最安全でした。`,
           };
         }
       } else {
-        if (chosenCand.grade === 'best' || chosenCand.grade === 'good' || safety.score >= 70) {
+        if (chosenCand && (chosenCand.grade === 'best' || chosenCand.grade === 'good' || (safety && safety.score >= 70))) {
           this.matchStats.pushFoldMatches++;
         }
         this.lastTurnFeedback = {
-          type: chosenCand.grade === 'best' ? 'good' : 'warn',
-          text: `${pf.stanceLabel}：${tileToShortLabel(tile.id)}切り（安全度：${safety.label} / 有効牌${chosenCand.ukeireCount}枚）`,
+          type: chosenCand?.grade === 'best' ? 'good' : 'warn',
+          text: `${pf.stanceLabel}：${tileToShortLabel(tile.id)}切り（安全度：${safety ? safety.label : '-'} / 有効牌${chosenCand ? chosenCand.ukeireCount : 0}枚）`,
         };
       }
-    } else if (!p.isRiichi) {
+    } else if (!p.isRiichi && chosenCand) {
       const best = this.playerAnalysis.bestCandidate;
       this.lastTurnFeedback = {
         type: chosenCand.grade === 'best' ? 'good' : chosenCand.grade === 'good' ? 'warn' : 'miss',
@@ -486,7 +499,7 @@ export class Match4Engine {
       this.scores[seat] -= 1000;
       this.riichiSticks++;
       if (seat === 0) this.matchStats.playerRiichiCount++;
-      this.actionLog.unshift(`🔴 ${p.name} がリーチ宣言！（${tileToShortLabel(tile.id, tile.isRed)}）`);
+      this.actionLog.unshift(`${p.name} がリーチ宣言（${tileToShortLabel(tile.id, tile.isRed)}）`);
     } else {
       // 自分のツモ番を終えたら一発権消滅
       if (p.isRiichi) p.ippatsuAvailable = false;
@@ -513,12 +526,12 @@ export class Match4Engine {
             declareRiichiOnDiscard: declareRiichi,
             canRon: true,
             ronEval,
-            ponOption: this.getPonOption(0, tile, seat),
-            chiOptions: seat === 3 ? this.getChiOptions(0, tile) : [],
+            ponOption: this.wall.length > 0 ? this.getPonOption(0, tile, seat) : null,
+            chiOptions: this.wall.length > 0 && seat === 3 ? this.getChiOptions(0, tile) : [],
             callAdvice: {
               recommend: 'RON',
-              label: `🔥 ロン和了！（${ronEval.points.text}）`,
-              reason: `${ronEval.yaku.map((y) => y.name).join('・')}でアガれます！`,
+              label: `ロン和了（${ronEval.points.text}）`,
+              reason: `${ronEval.yaku.map((y) => y.name).join('・')}でアガれます。`,
             },
           };
           this.phase = 'call_prompt';
@@ -576,18 +589,48 @@ export class Match4Engine {
     this.drawForSeat((seat + 1) % 4);
   }
 
+  computeForbiddenIdsForCall(callOpt) {
+    const forbidden = new Set([callOpt.targetTileId]);
+    if (callOpt.type === 'chi') {
+      const nums = callOpt.meldTiles.map((id) => getNumber(id)).sort((a, b) => a - b);
+      const suitBase = getSuit(callOpt.targetTileId) * 9;
+      const calledNum = getNumber(callOpt.targetTileId);
+      if (calledNum === nums[0] && nums[2] < 9) {
+        forbidden.add(suitBase + nums[2]); // nums[2]+1 の牌ID
+      } else if (calledNum === nums[2] && nums[0] > 1) {
+        forbidden.add(suitBase + nums[0] - 2); // nums[0]-1 の牌ID
+      }
+    }
+    return forbidden;
+  }
+
+  /**
+   * 鳴いた直後に食い替え禁止以外の合法打牌が1枚以上残るかを判定（手詰まり鳴きを禁止）
+   */
+  hasLegalDiscardAfterCall(hand, callOpt) {
+    const forbidden = this.computeForbiddenIdsForCall(callOpt);
+    const remaining = hand.slice();
+    for (const cid of callOpt.consumeIds) {
+      const idx = remaining.findIndex((t) => t.id === cid);
+      if (idx < 0) return false;
+      remaining.splice(idx, 1);
+    }
+    return remaining.some((t) => !forbidden.has(t.id));
+  }
+
   getPonOption(seat, tile, fromSeat) {
     const p = this.players[seat];
     if (p.isRiichi) return null;
     const matches = p.hand.filter((t) => t.id === tile.id);
     if (matches.length < 2) return null;
-    return {
+    const opt = {
       type: 'pon',
       targetTileId: tile.id,
       fromSeat,
       consumeIds: [tile.id, tile.id],
       meldTiles: [tile.id, tile.id, tile.id],
     };
+    return this.hasLegalDiscardAfterCall(p.hand, opt) ? opt : null;
   }
 
   getChiOptions(seat, tile) {
@@ -631,7 +674,7 @@ export class Match4Engine {
         label: `${num + 1}-${num + 2}でチー`,
       });
     }
-    return opts;
+    return opts.filter((opt) => this.hasLegalDiscardAfterCall(p.hand, opt));
   }
 
   executeCall(seat, callOpt, calledTile, fromSeat) {
@@ -660,23 +703,12 @@ export class Match4Engine {
       calledTileId: calledTile.id,
     });
     p.justCalled = true;
-    p.forbiddenDiscardIds = new Set([calledTile.id]);
-    // チー時の筋食い替え禁止（例: 45で3をチーした場合、6の食い替えも禁止）
-    if (callOpt.type === 'chi') {
-      const nums = callOpt.meldTiles.map((id) => getNumber(id)).sort((a, b) => a - b);
-      const suitBase = getSuit(calledTile.id) * 9;
-      const calledNum = getNumber(calledTile.id);
-      if (calledNum === nums[0] && nums[2] < 9) {
-        p.forbiddenDiscardIds.add(suitBase + nums[2]); // nums[2]+1 の牌ID (0-indexedなので+nums[2])
-      } else if (calledNum === nums[2] && nums[0] > 1) {
-        p.forbiddenDiscardIds.add(suitBase + nums[0] - 2); // nums[0]-1 の牌ID
-      }
-    }
+    p.forbiddenDiscardIds = this.computeForbiddenIdsForCall(callOpt);
     p.lastDrawnUid = null;
     this.currentSeat = seat;
 
     this.actionLog.unshift(
-      `📣 ${p.name} が ${tileToShortLabel(calledTile.id, calledTile.isRed)} を${callOpt.type === 'pon' ? 'ポン' : 'チー'}！`
+      `${p.name} が ${tileToShortLabel(calledTile.id, calledTile.isRed)} を${callOpt.type === 'pon' ? 'ポン' : 'チー'}`
     );
 
     if (seat === 0) {
@@ -706,10 +738,28 @@ export class Match4Engine {
       this.finishByWin(0, claim.discarder, claim.ronEval, false, claim.tile);
       return true;
     }
-    // ロン可能だったのに見逃した場合はフリテン設定
+    // ロン可能だったのに見逃した場合はフリテン設定＋後続CPUのロン判定を確認（ロンはポン・チーより優先）
     if (claim.canRon) {
       this.players[0].tempFuriten = true;
       if (this.players[0].isRiichi) this.players[0].riichiFuriten = true;
+
+      const fullOrder = [(claim.discarder + 1) % 4, (claim.discarder + 2) % 4, (claim.discarder + 3) % 4];
+      const idx0 = fullOrder.indexOf(0);
+      const laterSeats = idx0 >= 0 ? fullOrder.slice(idx0 + 1) : [];
+      for (const s of laterSeats) {
+        const ronEval = this.checkWinForSeat(s, claim.tile, false);
+        if (ronEval) {
+          if (claim.declareRiichiOnDiscard) {
+            const dp = this.players[claim.discarder];
+            dp.isRiichi = false;
+            dp.ippatsuAvailable = false;
+            this.scores[claim.discarder] += 1000;
+            this.riichiSticks = Math.max(0, this.riichiSticks - 1);
+          }
+          this.finishByWin(s, claim.discarder, ronEval, false, claim.tile);
+          return true;
+        }
+      }
     }
     if (action === 'pon' && claim.ponOption) {
       this.executeCall(0, claim.ponOption, claim.tile, claim.discarder);
@@ -801,13 +851,17 @@ export class Match4Engine {
     const counts = tilesToCounts(p.hand);
     const vis = this.getVisibleCountsFor(seat);
     const extVis = vis.map((v, i) => Math.max(0, v - counts[i]));
+    const redIds = p.hand.filter((t) => t.isRed).map((t) => t.id);
+    const forbidden = p.justCalled && p.forbiddenDiscardIds.size > 0 ? p.forbiddenDiscardIds : null;
     const analysis = analyzeHand14(counts, {
       externalVisible: extVis,
       doraIds: [this.doraId],
-      redFiveIdsInHand: p.hand.filter((t) => t.isRed).map((t) => t.id),
+      redFiveIdsInHand: redIds,
       seatWind: p.seatWind,
       roundWind: this.roundWind,
       fixedMelds: p.openMelds.length,
+      openMelds: p.openMelds,
+      forbiddenDiscards: forbidden,
       computeLookahead: false,
     });
 
@@ -820,15 +874,28 @@ export class Match4Engine {
     let shouldRiichi = false;
 
     if (threats.length > 0) {
-      const safetyMap = evaluateHandSafety([...new Set(p.hand.map((t) => t.id))], threats, vis, {
+      const allUniqueIds = [...new Set(p.hand.map((t) => t.id))];
+      const legalUniqueIds =
+        forbidden && allUniqueIds.some((id) => !forbidden.has(id))
+          ? allUniqueIds.filter((id) => !forbidden.has(id))
+          : allUniqueIds;
+      const safetyMap = evaluateHandSafety(legalUniqueIds, threats, vis, {
         doraId: this.doraId,
         roundWind: this.roundWind,
       });
+      let cpuDoraCount = (counts[this.doraId] || 0) + redIds.length;
+      for (const m of p.openMelds) {
+        for (const t of m.tiles) {
+          if (t.id === this.doraId) cpuDoraCount++;
+          if (t.isRed) cpuDoraCount++;
+        }
+      }
       const pf = evaluatePushFold(analysis, threats, safetyMap, {
         isDealer: p.isDealer,
-        doraCount: counts[this.doraId] || 0,
+        doraCount: cpuDoraCount,
         turn: this.turnNumber,
         isRiichi: false,
+        isMenzen: p.openMelds.length === 0,
       });
 
       if (!p.justCalled || !p.forbiddenDiscardIds.has(pf.recommendedDiscard)) {
@@ -888,7 +955,7 @@ export class Match4Engine {
 
     const winner = this.players[winnerSeat];
     this.actionLog.unshift(
-      `🎉 ${winner.name} が${isTsumo ? 'ツモ' : `${this.players[loserSeat].name}からロン`}和了！（${winEval.points.text}）`
+      `${winner.name} が${isTsumo ? 'ツモ' : `${this.players[loserSeat].name}からロン`}和了（${winEval.points.text}）`
     );
 
     // ロン和了時はロン牌もアガリ手に含めて14枚完全表示にする
@@ -937,7 +1004,7 @@ export class Match4Engine {
 
     const dealerContinues = tenpaiSeats.includes(this.dealerSeat);
     this.actionLog.unshift(
-      `🏁 流局（テンパイ：${tenpaiSeats.length > 0 ? tenpaiSeats.map((s) => this.players[s].name).join('・') : 'なし'}）`
+      `流局（テンパイ：${tenpaiSeats.length > 0 ? tenpaiSeats.map((s) => this.players[s].name).join('・') : 'なし'}）`
     );
 
     this.roundResult = {

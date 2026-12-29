@@ -251,4 +251,31 @@ test('coach: 「何で西がだめなの？」・2牌比較・直前打牌の自
   // 6. 未知の自由質問に対して無関係な局面解説を返さず、誠実に案内すること
   const ansUnknown = answerLocalQuestion('今日の晩御飯どうしよう', prevAna, null, { handTiles: prevHand.tiles });
   assert.ok(ansUnknown.includes('内蔵解説モード'), `理解できない旨を誠実に案内すべき: ${ansUnknown}`);
+
+  // 7. 副露済み（非門前）時のブロック数・役判定・AI解説の整合性チェック
+  const openClosedHand = parseHandString('23m456p67s2258s'); // 11枚 + 白ポン1副露
+  const openMelds = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  const openAna = analyzeHand14(openClosedHand.counts, { fixedMelds: 1, openMelds });
+  assert.equal(openAna.currentBlocks.fixedMelds, 1, '副露済み面子数がブロック分解に反映されること');
+  assert.ok(openAna.currentBlocks.blockCount >= 5, `副露分を含めたブロック数であること (実際: ${openAna.currentBlocks.blockCount})`);
+  for (const c of openAna.candidates) {
+    assert.ok(!c.yakuPotential.includes('平和(ピンフ)'), '副露済み手で平和(ピンフ)を候補に出してはいけない');
+    assert.ok(!c.yakuPotential.includes('七対子'), '副露済み手で七対子を候補に出してはいけない');
+    assert.ok(!c.yakuPotential.includes('タンヤオ'), '白ポン済みでタンヤオを候補に出してはいけない');
+    assert.ok(c.yakuPotential.includes('役牌(白)確定'), '白ポン済みなら役牌(白)確定が検出されること');
+  }
+  const openYakuAns = answerLocalQuestion('何の役を狙うべき？', openAna, null, {
+    handTiles: openClosedHand.tiles,
+    match4: { meldCounts: [1, 0, 0, 0], threats: [], safetyMap: new Map() },
+  });
+  assert.ok(!openYakuAns.includes('最速で良形先制リーチ'), `副露済み手で先制リーチを勧めてはいけない: ${openYakuAns}`);
+
+  // 8. 門前・副露のルール質問と「中張」「東風」の誤検出ガード
+  const ansPonMenzen = answerLocalQuestion('白をポンしていたらメンゼンにはならない？', openAna, null, {
+    handTiles: openClosedHand.tiles,
+  });
+  assert.ok(ansPonMenzen.includes('門前（メンゼン）」ではなくなります'), `ポンと門前のルールに的確に答えるべき: ${ansPonMenzen}`);
+
+  const ansChunchan = answerLocalQuestion('中張牌とは？', prevAna, null, { handTiles: prevHand.tiles });
+  assert.ok(ansChunchan.includes('2〜8の数牌'), `「中張牌」で中(牌)と誤検出せず用語解説を返すべき: ${ansChunchan}`);
 });

@@ -164,7 +164,7 @@ class MahjongTrainerApp {
       );
       try {
         await navigator.clipboard.writeText(prompt);
-        this.showToast('📋 正確な局面データをコピーしました！Geminiに貼り付けて質問できます');
+        this.showToast('正確な局面データをコピーしました。Geminiに貼り付けて質問できます');
       } catch {
         // clipboard API非対応時のフォールバック
         const ta = document.createElement('textarea');
@@ -173,7 +173,7 @@ class MahjongTrainerApp {
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        this.showToast('📋 コピーしました！Geminiに貼り付けて質問できます');
+        this.showToast('コピーしました。Geminiに貼り付けて質問できます');
       }
     });
   }
@@ -411,7 +411,7 @@ class MahjongTrainerApp {
     // APIキーが設定されていればGemini API（無料枠・マルチターン会話）に送信、未設定なら無料内蔵会話コーチが即答
     if (this.settings.apiKey) {
       this.isSending = true;
-      const loadingEl = this.appendMessage('ai', '⏳ Geminiコーチが局面データをもとに回答を作成中...', false);
+      const loadingEl = this.appendMessage('ai', 'Geminiコーチが局面データをもとに回答を作成中...', false);
       try {
         const systemContext = buildSituationContextText(
           this.coachState.analysis,

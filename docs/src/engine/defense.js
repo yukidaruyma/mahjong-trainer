@@ -205,7 +205,7 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
   if (tileId === doraId) {
     score = Math.max(5, score - 14);
     if (score < 40) label = 'ドラ危';
-    reason += '（⚠️ドラのため当たると高打点リスク大）';
+    reason += '（ドラのため当たると高打点リスク大）';
   } else if (doraId >= 0 && !isHonor(doraId) && getSuit(tileId) === getSuit(doraId)) {
     if (Math.abs(getNumber(tileId) - getNumber(doraId)) <= 1 && score < 75) {
       score = Math.max(8, score - 6);
@@ -250,7 +250,7 @@ export function evaluateHandSafety(uniqueTileIds, threats, visibleCounts, opts =
  * 押し引き（PUSH / MAWASHI / BETAORI）を現代麻雀の期待値基準で総合判定
  */
 export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
-  const { isDealer = false, doraCount = 0, turn = 8, isRiichi = false } = opts;
+  const { isDealer = false, doraCount = 0, turn = 8, isRiichi = false, isMenzen = true } = opts;
 
   if (!threats || threats.length === 0) {
     return {
@@ -299,7 +299,9 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     if (sh <= 1) {
       stance = 'PUSH';
       stanceLabel = '押し有利（対仕掛け）';
-      summary = '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制リーチを目指しましょう。';
+      summary = isMenzen
+        ? '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制リーチを目指しましょう。'
+        : '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制アガリを目指しましょう。';
       recommendedDiscard = best.discard;
     } else {
       stance = 'MAWASHI';
@@ -479,12 +481,19 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     };
   }
 
-  // 3. 鳴いて即テンパイ
-  if (minShAfter === 0 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible || alreadyOpen)) {
+  // 3. 鳴いて即テンパイ（役の見込みあり、またはすでに役牌確定／喰いタン可能）
+  if (minShAfter === 0 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible)) {
     return {
       recommend: 'CALL',
       label: `${callName}推奨（即テンパイ）`,
       reason: '鳴けば即テンパイになります。役が成立するならスピード優先で仕掛けてアガリを取りに行きましょう。',
+    };
+  }
+  if (minShAfter === 0 && alreadyOpen) {
+    return {
+      recommend: 'CALL',
+      label: `${callName}検討（即テンパイ・役確認）`,
+      reason: '鳴けば即テンパイですが、副露済みのためアガリ役（役牌・タンヤオ・混一色・対々和など）が成立するか確認したうえで仕掛けましょう。',
     };
   }
 

@@ -85,6 +85,7 @@ export class Match4View {
       pushFold: g.playerPushFold,
       riichiAdvice: g.playerRiichiAdvice,
       pendingClaim: g.pendingClaim,
+      canTsumo: Boolean(g.playerCanTsumo),
     };
   }
 
@@ -461,12 +462,12 @@ export class Match4View {
           <div class="muted-text" style="font-size:11.5px;">
             ${
               g.phase === 'cpu_thinking'
-                ? `⏳ ${g.players[g.currentSeat].name} が思考中...`
+                ? `${g.players[g.currentSeat].name} が思考中...`
                 : isMyTurn
                 ? this.confirmTapMode && this.selectedIndex !== null && p.hand[this.selectedIndex]
-                  ? `👆 「${tileToShortLabel(p.hand[this.selectedIndex].id, p.hand[this.selectedIndex].isRed)}」を選択中 — もう1回タップで打牌`
+                  ? `「${tileToShortLabel(p.hand[this.selectedIndex].id, p.hand[this.selectedIndex].isRed)}」を選択中 — もう1回タップで打牌`
                   : hasThreat && this.guideMode
-                  ? '🛡️ 相手警戒中：牌の上のバッジは「安全度」を表示しています'
+                  ? '相手警戒中：牌の上のバッジは「安全度」を表示しています'
                   : '切る牌をクリックしてください'
                 : ''
             }

@@ -97,6 +97,10 @@ export function detectMentionedTiles(question) {
   }
 
   // 3. 字牌（漢字・読み仮名）
+  // 複合語中の誤爆（東風・東1局・中張牌・リーチ中 等）を除外した文字列で判定
+  const qForHonors = q
+    .replace(/(途中|最中|集中|リーチ中|進行中|警戒中|振り返り中|鳴き中|仕掛け中|対局中|練習中|対戦中|中張|中央)/g, '')
+    .replace(/(東風|東場|東[1-4１-４]局?|東家|南場|南[1-4１-４]局?|南家|西家|北家)/g, '');
   const honorPatterns = [
     { id: 27, keys: ['東', 'トン', 'とん'] },
     { id: 28, keys: ['南', 'ナン', 'なん'] },
@@ -109,10 +113,9 @@ export function detectMentionedTiles(question) {
   for (const hp of honorPatterns) {
     for (const k of hp.keys) {
       // 「なんで」「なんか」の「なん」で南を誤爆しないようガード
-      if (k === 'なん' && /なん(で|か|だ|の|て|と|も)/.test(q)) continue;
-      if (k === 'はく' && /はく(し|りょく)/.test(q)) continue;
-      if (k === '中' && /(途中|最中|集中|リーチ中|進行中|警戒中|振り返り中)/.test(q)) continue;
-      if (q.includes(k)) {
+      if (k === 'なん' && /なん(で|か|だ|の|て|と|も)/.test(qForHonors)) continue;
+      if (k === 'はく' && /はく(し|りょく)/.test(qForHonors)) continue;
+      if (qForHonors.includes(k)) {
         add(hp.id);
         break;
       }
@@ -233,7 +236,7 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
     if (tSafe) {
       reasons.push(`なお4人対局の守備面では、**${tLabel}** の安全度は **「${tSafe.label}」（${tSafe.score}点）** です（${tSafe.reason}）。`);
       if (rSafe && tSafe.score > rSafe.score + 20) {
-        reasons.push(`👉 ただし今は相手が攻めているので、**守備優先なら ${tLabel} を切るのも十分アリ**な選択です！`);
+        reasons.push(`ただし今は相手が攻めているので、**守備優先なら ${tLabel} を切るのも十分アリ**な選択です。`);
       }
     }
   }
@@ -244,7 +247,7 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
   }
 
   lines.push('');
-  lines.push(`📊 まとめ：**${tLabel}切り**（${targetCand.gradeLabel}・${targetCand.ukeireCount}枚） vs **${rLabel}切り**（${refCand.gradeLabel}・${refCand.ukeireCount}枚）`);
+  lines.push(`まとめ：**${tLabel}切り**（${targetCand.gradeLabel}・${targetCand.ukeireCount}枚） vs **${rLabel}切り**（${refCand.gradeLabel}・${refCand.ukeireCount}枚）`);
   return lines.join('\n');
 }
 
@@ -261,6 +264,10 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
       `推奨：**${cl.callAdvice.label}**`,
       `理由：${cl.callAdvice.reason}`,
     ].join('\n');
+  }
+
+  if (analysis && analysis.isAgari && (!m4 || m4.canTsumo)) {
+    return 'すでに **ツモアガリ形が完成** しています！「ツモ和了」ボタンからアガリを宣言できます。';
   }
 
   if (m4 && m4.threats && m4.threats.length > 0 && m4.pushFold) {
@@ -354,9 +361,12 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
 
 export function describeBlocks(blocks) {
   const parts = [];
+  if (blocks.fixedMelds > 0) {
+    parts.push(`・**副露済み面子 (${blocks.fixedMelds})**：すでに鳴いて確定しているブロック`);
+  }
   if (blocks.melds.length > 0) {
     parts.push(
-      `・**完成面子 (${blocks.melds.length})**：${blocks.melds
+      `・**手牌の完成面子 (${blocks.melds.length})**：${blocks.melds
         .map((m) => `${formatTileList(m.tiles)}[${BLOCK_TYPE_JA[m.type]}]`)
         .join(' / ')}`
     );
@@ -386,7 +396,7 @@ export function describeBlocks(blocks) {
       ? `**${blocks.blockCount}ブロック（ターツオーバー）** です。最も弱いペンチャン・カンチャンや余分な対子を見極めて5ブロックに絞るのがセオリーです。`
       : `**${blocks.blockCount}ブロック（ブロック不足）** です。くっつきの強い3・7や4・5・6を残して5つ目のブロックを作りましょう。`;
 
-  return `**現在の手牌分解（合計 ${blocks.blockCount}ブロック）**\n${parts.join('\n')}\n\n👉 ${statusText}`;
+  return `**現在の手牌分解（合計 ${blocks.blockCount}ブロック）**\n${parts.join('\n')}\n\n${statusText}`;
 }
 
 /**
@@ -718,11 +728,29 @@ function answerGlossaryQuestion(question, context = {}) {
           .filter(([, info]) => info.label && info.label.includes(entry.matchSafetyLabel))
           .map(([id, info]) => `${tileToShortLabel(id)}（${info.label}）`);
         if (matched.length > 0) {
-          extra = `\n\n📍 **今のあなたの手牌での該当牌**：${matched.join('、')}`;
+          extra = `\n\n**今のあなたの手牌での該当牌**：${matched.join('、')}`;
         }
       }
       return `**【用語解説】${entry.title}**\n\n${entry.body}${extra}`;
     }
+  }
+  return null;
+}
+
+/**
+ * よくある麻雀ルールの自然言語質問（例：「白をポンしていたらメンゼンにはならない？」）
+ */
+function answerRuleQuestion(question) {
+  const q = (question || '').trim();
+  if (/(ポン|チー|鳴い|鳴く|副露)/.test(q) && /(門前|メンゼン|めんぜん|リーチ|立直|平和|ピンフ|七対子)/.test(q)) {
+    return [
+      '**はい、1回でもポン・チー（または大明槓）をすると「門前（メンゼン）」ではなくなります。**',
+      '',
+      '・一度鳴いた局は、その局が終わるまで門前には戻りません',
+      '・**立直（リーチ）・平和（ピンフ）・門前清自摸和（ツモ）・一盃口・七対子** などの門前限定役は使えなくなります',
+      '・代わりに **役牌・タンヤオ・混一色・対々和・一気通貫（食い下がり1翻）** などを活かしてスピード重視でアガリを目指します',
+      '※例外として「暗槓（アンカン）」だけは門前が維持されます。',
+    ].join('\n');
   }
   return null;
 }
@@ -735,7 +763,11 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
   const lastDiscard = context.lastDiscard || null; // { turn, tileId, analysis, context }
   const m4 = context.match4;
 
-  // 0. 麻雀用語・戦術の質問（「筋とは？」「壁ってなに？」「フリテンとは？」等）を最優先で回答！
+  // 0. よくあるルール質問・麻雀用語辞典を最優先で回答
+  const ruleAnswer = answerRuleQuestion(q);
+  if (ruleAnswer) {
+    return ruleAnswer;
+  }
   const glossaryAnswer = answerGlossaryQuestion(q, context);
   if (glossaryAnswer) {
     return glossaryAnswer;
@@ -793,7 +825,7 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     if (!inCurrent(mentionedTiles[0]) && inPrev(mentionedTiles[0])) {
       targetAnalysis = lastDiscard.analysis;
       targetContext = lastDiscard.context || context;
-      prefix = `⏪ **さっきの ${lastDiscard.turn}巡目の局面** についてですね！\n\n`;
+      prefix = `**直前の ${lastDiscard.turn}巡目の局面**について回答します。\n\n`;
     }
 
     if (!targetAnalysis) {
@@ -859,10 +891,10 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
   // 5. 押し引き・守備・安全牌
   if (/(押|引|オリ|おり|降|守|安全|危)/.test(q)) {
     if (!m4) {
-      return '押し引きや安全牌の判定は「🏆 4人対局」タブで対戦しているときにリアルタイム解析できます！一人麻雀では純粋なスピードと牌効率を鍛えるのが目的です。';
+      return '押し引きや安全牌の判定は「4人対局」タブで対戦しているときにリアルタイム解析できます。一人麻雀では純粋なスピードと牌効率を鍛えるのが目的です。';
     }
     if (!m4.threats || m4.threats.length === 0) {
-      return `今は他家からリーチや強い仕掛けは来ていないので、**安心して攻め（牌効率重視）**でOKです！\n\n👉 おすすめは **${bestLabel}切り**（有効牌 ${best.ukeireKinds}種${best.ukeireCount}枚）です。`;
+      return `今は他家からリーチや強い仕掛けは来ていないので、**安心して攻め（牌効率重視）**でOKです。\n\nおすすめは **${bestLabel}切り**（有効牌 ${best.ukeireKinds}種${best.ukeireCount}枚）です。`;
     }
     const pf = m4.pushFold;
     const safeLines = [...m4.safetyMap.entries()]
@@ -879,6 +911,8 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     ].join('\n');
   }
 
+  const isOpenHand = Boolean(m4 && m4.meldCounts && m4.meldCounts[0] > 0);
+
   // 6. リーチ・鳴き判断
   if (/(リーチ|りーち|ダマ|だま|鳴|ポン|チー)/.test(q)) {
     if (m4 && m4.riichiAdvice) {
@@ -887,7 +921,10 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     if (m4 && m4.pendingClaim) {
       return `**【鳴き判断】${m4.pendingClaim.callAdvice.label}**\n\n${m4.pendingClaim.callAdvice.reason}`;
     }
-    return `現在はまだテンパイ（または鳴きチャンス）ではないので、まずは **${bestLabel}切り** で最速テンパイを目指しましょう！`;
+    if (isOpenHand) {
+      return `すでに副露（鳴き）しているためリーチはできません。まずは **${bestLabel}切り** で最速テンパイ・アガリを目指しましょう。`;
+    }
+    return `現在はまだテンパイ（または鳴きチャンス）ではないので、まずは **${bestLabel}切り** で最速テンパイを目指しましょう。`;
   }
 
   // 7. 5ブロック分解
@@ -907,11 +944,17 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 9. 役・打点
   if (/(役|打点|点数|ドラ|狙)/.test(q)) {
-    const yakuList = best.yakuPotential.length > 0 ? best.yakuPotential.join('、') : 'まずはリーチ・ツモ・平和を目指す門前手';
+    const defaultYakuMsg = isOpenHand
+      ? 'すでに副露済みのため、役牌・タンヤオ・混一色・対々和など鳴きで成立する役を狙う局面'
+      : 'まずはリーチ・ツモ・平和を目指す門前手';
+    const yakuList = best.yakuPotential.length > 0 ? best.yakuPotential.join('、') : defaultYakuMsg;
     const doraText = context.doraIndicator !== undefined
       ? `現在のドラは **${tileToShortLabel(getDoraFromIndicator(context.doraIndicator))}** です。`
       : '';
-    return `**この手の狙える役・打点方針**\n\n${doraText}\n・最善の **${bestLabel}切り** 後に見込める要素：**${yakuList}**\n・手牌内のドラ数（赤含む）：**${best.doraCountAfter}枚**\n\n👉 現代麻雀の基本は「**最速で良形先制リーチ**」です。ドラやタンヤオ・平和が自然に絡むなら活かし、無理に遠い役を追って受け入れを減らしすぎないのがコツです。`;
+    const strategyNote = isOpenHand
+      ? 'すでに鳴いている（非門前）状態なので、リーチや平和は付きません。アガリ役をしっかり確保しながらスピード最優先でまとめ切るのがコツです。'
+      : '現代麻雀の基本は「**最速で良形先制リーチ**」です。ドラやタンヤオ・平和が自然に絡むなら活かし、無理に遠い役を追って受け入れを減らしすぎないのがコツです。';
+    return `**この手の狙える役・打点方針**\n\n${doraText}\n・最善の **${bestLabel}切り** 後に見込める要素：**${yakuList}**\n・手牌内のドラ数（赤含む）：**${best.doraCountAfter}枚**\n\n${strategyNote}`;
   }
 
   // 10. 候補比較

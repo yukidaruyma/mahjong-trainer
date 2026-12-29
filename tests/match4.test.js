@@ -220,4 +220,129 @@ test('Match4Engine(エッジケース): 鳴き直後の食い替え禁止・見�
   const advice = evaluateCallDecision(handOpen, openMelds, chi6s, { doraId: 27, seatWind: 30, roundWind: 27, turn: 4 });
   assert.equal(advice.recommend, 'CALL', '白ポン済みでシャンテン数が進む6索チーはCALL推奨であるべき');
   assert.ok(!advice.reason.includes('門前リーチ'), 'すでに副露済みの局面で「門前リーチ」と解説してはいけない');
+
+  // 4. 非門前での対仕掛け押し引き判定は「先制リーチ」と言わないこと
+  const oppOpen = { name: '下家CPU', isRiichi: false, isDealer: false, openMelds: [{}, {}], genbutsuSet: new Set() };
+  const openAna = analyzeHand14(parseHandString('23m456p67s2258s').counts, { fixedMelds: 1, openMelds });
+  const pfOpen = evaluatePushFold(openAna, [oppOpen], new Map([[21, { score: 60, label: '筋' }]]), {
+    isMenzen: false,
+  });
+  assert.ok(!pfOpen.summary.includes('先制リーチ'), `非門前時に「先制リーチ」と言ってはいけない: ${pfOpen.summary}`);
+
+  // 5. 14枚（ツモ番）状態での isSeatFuriten 判定が正しく動作すること
+  const game3 = new Match4Engine({ totalRounds: 4 });
+  const p3 = game3.players[0];
+  // 13枚テンパイ（45m待ち36m）＋無関係なツモ牌(1z)＝14枚、かつ自分の河に3mあり → フリテン判定true！
+  const base13 = parseHandString('45m123456p22789s').tiles.map((t, i) => ({ ...t, uid: 100 + i }));
+  const drawn = { id: 27, isRed: false, uid: 999 };
+  p3.hand = [...base13, drawn];
+  p3.lastDrawnUid = drawn.uid;
+  p3.openMelds = [];
+  p3.tempFuriten = false;
+  p3.riichiFuriten = false;
+  p3.discards = [{ tile: { id: 2, isRed: false, uid: 50 }, isRiichiTile: false, isTsumogiri: false }]; // 3m捨て済み
+  assert.equal(game3.isSeatFuriten(0), true, '14枚ツモ番状態でも河の待ち牌フリテンを正確に検出すること');
+
+  // 6. seat 0 がロンをスルーしても後続CPU（seat 1）のロンが成立すること
+  const game4 = new Match4Engine({ totalRounds: 4 });
+  // 上家(seat 3)が3s(id=20)を切る → あなた(seat 0)も下家(seat 1)も3sでロン可能
+  const tenpaiTiles = () => parseHandString('234m45688p45678s').tiles.map((t, i) => ({ ...t, uid: Math.random() * 100000 + i }));
+  game4.players[0].hand = tenpaiTiles();
+  game4.players[0].openMelds = [];
+  game4.players[0].discards = [];
+  game4.players[0].tempFuriten = false;
+  game4.players[0].riichiFuriten = false;
+  game4.players[1].hand = tenpaiTiles();
+  game4.players[1].openMelds = [];
+  game4.players[1].discards = [];
+  game4.players[1].tempFuriten = false;
+  game4.players[1].riichiFuriten = false;
+  const tile3s = { id: 20, isRed: false, uid: 88888 };
+  game4.players[3].hand.push(tile3s);
+  game4.executeDiscard(3, game4.players[3].hand.length - 1, false);
+  assert.equal(game4.phase, 'call_prompt');
+  assert.equal(game4.pendingClaim.canRon, true);
+  // seat 0 が見逃し（pass）→ 後続の seat 1 がロン和了すること！
+  game4.playerRespondClaim('pass');
+  assert.equal(game4.phase, 'round_over', 'seat 0 がロンを見逃したら後続CPUのロンで終局すること');
+  assert.equal(game4.roundResult.winnerSeat, 1);
+  assert.equal(game4.roundResult.loserSeat, 3);
+  assert.equal(game4.players[0].tempFuriten, true, '見逃した seat 0 は同巡フリテンになること');
+
+  // 7. 鳴くと残り手牌すべてが食い替え禁止になる手詰まりチー（例: 3副露済みで手牌6789pから9pをチー）は選択肢に出ないこと
+  const game5 = new Match4Engine({ totalRounds: 4 });
+  const p5 = game5.players[0];
+  p5.hand = parseHandString('6789p').tiles.map((t, i) => ({ ...t, uid: 200 + i }));
+  p5.openMelds = [
+    { type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] },
+    { type: 'chi', tiles: [{ id: 2 }, { id: 3 }, { id: 4 }] },
+    { type: 'pon', tiles: [{ id: 24 }, { id: 24 }, { id: 24 }] },
+  ];
+  p5.isRiichi = false;
+  const chiOptsDeadlock = game5.getChiOptions(0, { id: 17, isRed: false, uid: 999 }); // 9p
+  assert.equal(chiOptsDeadlock.length, 0, '鳴くと全牌が食い替え禁止で手詰まりになるチーは提示されないこと');
+});
+
+test('Match4Engine(ストレステスト): 20試合連続オートプレイで例外ゼロ・デッドロックゼロ・点棒完全保存・食い替え推奨ゼロ', () => {
+  for (let matchIdx = 0; matchIdx < 20; matchIdx++) {
+    let seed = 1000 + matchIdx * 7919;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const game = new Match4Engine({ rng, totalRounds: 4 });
+    let steps = 0;
+
+    while (game.phase !== 'match_over' && steps < 5000) {
+      steps++;
+      if (game.phase === 'cpu_thinking') {
+        game.stepCpu();
+      } else if (game.phase === 'player_turn') {
+        const p = game.players[0];
+        assert.equal(p.hand.length + p.openMelds.length * 3, 14, `手牌+副露は常に14枚 (match=${matchIdx})`);
+        if (p.justCalled && p.forbiddenDiscardIds.size > 0 && game.playerPushFold) {
+          const allForbidden = p.hand.every((t) => p.forbiddenDiscardIds.has(t.id));
+          if (!allForbidden) {
+            assert.equal(
+              p.forbiddenDiscardIds.has(game.playerPushFold.recommendedDiscard),
+              false,
+              '推奨打牌が食い替え禁止牌になってはいけない'
+            );
+          }
+        }
+        if (game.playerCanTsumo) {
+          game.playerDeclareTsumo();
+        } else if (p.isRiichi) {
+          const idx = p.hand.findIndex((t) => t.uid === p.lastDrawnUid);
+          assert.equal(game.playerDiscard(idx >= 0 ? idx : p.hand.length - 1), true);
+        } else if (game.playerRiichiAdvice && game.playerRiichiAdvice.recommend === 'RIICHI') {
+          game.playerArmRiichi();
+          const bestId = game.playerAnalysis.bestCandidate.discard;
+          const idx = p.hand.findIndex((t) => t.id === bestId);
+          assert.equal(game.playerDiscard(idx >= 0 ? idx : p.hand.length - 1), true);
+        } else {
+          const recId = game.playerPushFold.recommendedDiscard;
+          const idx = p.hand.findIndex((t) => t.id === recId);
+          assert.equal(game.playerDiscard(idx >= 0 ? idx : 0), true);
+        }
+      } else if (game.phase === 'call_prompt') {
+        if (game.pendingClaim.canRon) {
+          game.playerRespondClaim('ron');
+        } else if (game.pendingClaim.ponOption && game.pendingClaim.callAdvice.recommend === 'CALL') {
+          game.playerRespondClaim('pon');
+        } else if (game.pendingClaim.chiOptions.length > 0 && game.pendingClaim.callAdvice.recommend === 'CALL') {
+          game.playerRespondClaim('chi', 0);
+        } else {
+          game.playerRespondClaim('pass');
+        }
+      } else if (game.phase === 'round_over') {
+        const sum = game.scores.reduce((a, b) => a + b, 0) + game.riichiSticks * 1000;
+        assert.equal(sum, 100000, `点棒合計保存 (match=${matchIdx}, sum=${sum})`);
+        game.advanceNextRound();
+      }
+    }
+    assert.equal(game.phase, 'match_over', `match ${matchIdx} が完走すること`);
+    const finalSum = game.scores.reduce((a, b) => a + b, 0) + game.riichiSticks * 1000;
+    assert.equal(finalSum, 100000, `match ${matchIdx} 終局時の点棒合計保存`);
+  }
 });

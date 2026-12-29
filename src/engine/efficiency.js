@@ -27,8 +27,8 @@ export function calculateUkeire(counts13, totalVisible, fixedMelds = 0) {
   let totalCount = 0;
 
   for (let t = 0; t < 34; t++) {
+    if (counts13[t] >= 4) continue;
     const rem = Math.max(0, 4 - (totalVisible[t] || 0));
-    if (rem === 0 && counts13[t] >= 4) continue;
 
     counts13[t]++;
     const next = calculateShanten(counts13, fixedMelds);
@@ -56,8 +56,10 @@ export function calculateUkeire(counts13, totalVisible, fixedMelds = 0) {
 
 /**
  * 手牌の5ブロック構造を解析（人間が理解しやすい面子・ターツ・孤立牌への分解）
+ * @param {number[]} counts 非副露部分の34要素カウント配列
+ * @param {number} fixedMelds 副露済み面子数（デフォルト0）
  */
-export function analyzeBlocks(counts) {
+export function analyzeBlocks(counts, fixedMelds = 0) {
   const work = counts.slice();
   const melds = [];
   const taatsu = [];
@@ -192,7 +194,7 @@ export function analyzeBlocks(counts) {
     }
   }
 
-  const blockCount = melds.length + taatsu.length + pairs.length;
+  const blockCount = fixedMelds + melds.length + taatsu.length + pairs.length;
   const ryanmenCount = taatsu.filter((t) => t.type === 'ryanmen').length;
   const badTaatsuCount = taatsu.filter((t) => t.type !== 'ryanmen').length;
 
@@ -201,6 +203,7 @@ export function analyzeBlocks(counts) {
   else if (blockCount < 5) blockStatus = 'under'; // ブロック不足
 
   return {
+    fixedMelds,
     melds,
     taatsu,
     pairs,
@@ -214,40 +217,84 @@ export function analyzeBlocks(counts) {
 }
 
 /**
- * 13枚の手牌から狙えそうな役・打点ポテンシャルを評価
+ * 13枚相当の手牌（副露含む）から狙えそうな役・打点ポテンシャルを評価
  */
 export function evaluateYakuPotential(counts13, options = {}) {
-  const { doraIds = [], redFiveCount = 0, seatWind = 27, roundWind = 27 } = options;
+  const {
+    doraIds = [],
+    redFiveCount = 0,
+    seatWind = 27,
+    roundWind = 27,
+    fixedMelds = 0,
+    openMelds = [],
+  } = options;
+  const actualFixedMelds = Math.max(fixedMelds, openMelds.length);
+  const isMenzen = actualFixedMelds === 0;
   const potential = [];
   let bonusScore = 0;
 
+  // 非副露＋副露の全牌カウント（タンヤオ・混一色・ドラ等を正確に判定するため）
+  const allCounts = counts13.slice();
+  let openRedFives = 0;
+  for (const m of openMelds) {
+    for (const t of m.tiles || []) {
+      const id = typeof t === 'number' ? t : t.id;
+      if (id >= 0 && id < 34) allCounts[id]++;
+      if (typeof t === 'object' && t.isRed) openRedFives++;
+    }
+  }
+
   // ドラ数
-  let doraCount = redFiveCount;
+  let doraCount = redFiveCount + openRedFives;
   for (const d of doraIds) {
-    doraCount += counts13[d] || 0;
+    doraCount += allCounts[d] || 0;
   }
   if (doraCount > 0) {
     potential.push(`ドラ${doraCount}`);
     bonusScore += doraCount * 1.4;
   }
 
-  // タンヤオ適性（么九牌が0〜1枚）
-  let yaochuCount = 0;
-  for (let i = 0; i < 34; i++) {
-    if (counts13[i] > 0 && isTerminalOrHonor(i)) {
-      yaochuCount += counts13[i];
+  // タンヤオ適性（副露牌も含め、么九牌が0〜1枚）
+  let openHasYaochu = false;
+  for (const m of openMelds) {
+    for (const t of m.tiles || []) {
+      const id = typeof t === 'number' ? t : t.id;
+      if (isTerminalOrHonor(id)) openHasYaochu = true;
     }
   }
-  if (yaochuCount === 0) {
-    potential.push('タンヤオ');
-    bonusScore += 1.2;
-  } else if (yaochuCount === 1) {
-    potential.push('タンヤオ狙い');
-    bonusScore += 0.4;
+  let yaochuCount = 0;
+  for (let i = 0; i < 34; i++) {
+    if (allCounts[i] > 0 && isTerminalOrHonor(i)) {
+      yaochuCount += allCounts[i];
+    }
+  }
+  if (!openHasYaochu) {
+    if (yaochuCount === 0) {
+      potential.push('タンヤオ');
+      bonusScore += 1.2;
+    } else if (yaochuCount === 1) {
+      potential.push('タンヤオ狙い');
+      bonusScore += 0.4;
+    }
   }
 
-  // 役牌対子/刻子
+  // 副露で確定済みの役牌
+  const confirmedYakuhaiIds = new Set();
+  for (const m of openMelds) {
+    const isKoutsu = m.type === 'pon' || m.type === 'koutsu';
+    if (!isKoutsu || !m.tiles || m.tiles.length === 0) continue;
+    const id = typeof m.tiles[0] === 'number' ? m.tiles[0] : m.tiles[0].id;
+    const isYakuhai = isDragon(id) || id === seatWind || id === roundWind;
+    if (isYakuhai && !confirmedYakuhaiIds.has(id)) {
+      confirmedYakuhaiIds.add(id);
+      potential.push(`役牌(${tileToShortLabel(id)})確定`);
+      bonusScore += 1.8;
+    }
+  }
+
+  // 手牌内の役牌対子/刻子
   for (let i = 27; i < 34; i++) {
+    if (confirmedYakuhaiIds.has(i)) continue;
     const isYakuhai = isDragon(i) || i === seatWind || i === roundWind;
     if (isYakuhai && counts13[i] >= 2) {
       potential.push(counts13[i] >= 3 ? `役牌(${tileToShortLabel(i)})暗刻` : `役牌(${tileToShortLabel(i)})対子`);
@@ -255,35 +302,37 @@ export function evaluateYakuPotential(counts13, options = {}) {
     }
   }
 
-  // 平和（ピンフ）適性：刻子が少なく順子ベース、役牌雀頭なし
-  const blocks = analyzeBlocks(counts13);
-  const koutsuCount = blocks.melds.filter((m) => m.type === 'koutsu').length;
-  const hasYakuhaiPair = blocks.pairs.some((p) => {
-    const id = p.tiles[0];
-    return isDragon(id) || id === seatWind || id === roundWind;
-  });
-  if (koutsuCount === 0 && !hasYakuhaiPair && blocks.badTaatsuCount === 0 && blocks.ryanmenCount >= 1) {
-    potential.push('平和(ピンフ)');
-    bonusScore += 1.1;
+  // 平和（ピンフ）適性：門前限定！
+  if (isMenzen) {
+    const blocks = analyzeBlocks(counts13, 0);
+    const koutsuCount = blocks.melds.filter((m) => m.type === 'koutsu').length;
+    const hasYakuhaiPair = blocks.pairs.some((p) => {
+      const id = p.tiles[0];
+      return isDragon(id) || id === seatWind || id === roundWind;
+    });
+    if (koutsuCount === 0 && !hasYakuhaiPair && blocks.badTaatsuCount === 0 && blocks.ryanmenCount >= 1) {
+      potential.push('平和(ピンフ)');
+      bonusScore += 1.1;
+    }
+
+    // 七対子適性：門前限定！
+    let pairCount = 0;
+    for (let i = 0; i < 34; i++) {
+      if (counts13[i] >= 2) pairCount++;
+    }
+    if (pairCount >= 5) {
+      potential.push('七対子');
+      bonusScore += 0.8;
+    }
   }
 
-  // 七対子適性
-  let pairCount = 0;
-  for (let i = 0; i < 34; i++) {
-    if (counts13[i] >= 2) pairCount++;
-  }
-  if (pairCount >= 5) {
-    potential.push('七対子');
-    bonusScore += 0.8;
-  }
-
-  // ホンイツ・チンイツ適性（1スート＋字牌が10枚以上）
+  // ホンイツ・チンイツ適性（副露含む全牌で1スート＋字牌が10〜11枚以上）
   const suitCounts = [0, 0, 0, 0];
   for (let i = 0; i < 34; i++) {
-    suitCounts[getSuit(i)] += counts13[i];
+    suitCounts[getSuit(i)] += allCounts[i];
   }
   for (let s = 0; s < 3; s++) {
-    if (suitCounts[s] >= 10) {
+    if (suitCounts[s] >= 10 && suitCounts[3] === 0) {
       potential.push('清一色狙い');
       bonusScore += 2.0;
     } else if (suitCounts[s] + suitCounts[3] >= 11 && suitCounts[s] >= 7) {
@@ -292,11 +341,11 @@ export function evaluateYakuPotential(counts13, options = {}) {
     }
   }
 
-  // 一気通貫の種（同一スートで7種以上）
+  // 一気通貫の種（副露含む同一スートで7種以上）
   for (let s = 0; s < 3; s++) {
     let uniq = 0;
     for (let n = 0; n < 9; n++) {
-      if (counts13[s * 9 + n] > 0) uniq++;
+      if (allCounts[s * 9 + n] > 0) uniq++;
     }
     if (uniq >= 7) {
       potential.push('一気通貫の種');
@@ -336,7 +385,7 @@ function evaluateLookahead(counts13, ukeireTiles, totalVisible, shantenAfter, fi
   let totalWeight = 0;
 
   for (const u of ukeireTiles) {
-    if (u.remaining <= 0) continue;
+    if (u.remaining <= 0 || counts13[u.id] >= 4) continue;
     counts13[u.id]++;
     totalVisible[u.id]++;
 
@@ -353,6 +402,7 @@ function evaluateLookahead(counts13, ukeireTiles, totalVisible, shantenAfter, fi
         let nextCnt = 0;
         let nextKinds = 0;
         for (let t = 0; t < 34; t++) {
+          if (counts13[t] >= 4) continue;
           const rem = Math.max(0, 4 - (totalVisible[t] || 0));
           if (rem === 0) continue;
           counts13[t]++;
@@ -412,8 +462,15 @@ export function analyzeHand14(counts14, options = {}) {
     seatWind = 27,
     roundWind = 27,
     fixedMelds = 0,
+    openMelds = [],
+    forbiddenDiscards = null,
     computeLookahead = true,
   } = options;
+
+  const actualFixedMelds = Math.max(fixedMelds, openMelds.length);
+  const forbiddenSet = forbiddenDiscards ? new Set(forbiddenDiscards) : new Set();
+  const hasLegalOutsideForbidden =
+    forbiddenSet.size > 0 && counts14.some((c, id) => c > 0 && !forbiddenSet.has(id));
 
   // 全見え枚数（自分の手牌14枚 + 外部見え枚数）
   // ※どの牌を切ってもその牌は河に行くので「山に残っている枚数」の基準は変わらない
@@ -422,16 +479,17 @@ export function analyzeHand14(counts14, options = {}) {
     totalVisible[i] = Math.min(4, counts14[i] + (externalVisible[i] || 0));
   }
 
-  const currentShantenInfo = calculateShanten(counts14, fixedMelds);
-  const currentBlocks = analyzeBlocks(counts14);
+  const currentShantenInfo = calculateShanten(counts14, actualFixedMelds);
+  const currentBlocks = analyzeBlocks(counts14, actualFixedMelds);
   const candidates = [];
 
   for (let d = 0; d < 34; d++) {
     if (counts14[d] === 0) continue;
+    if (hasLegalOutsideForbidden && forbiddenSet.has(d)) continue;
 
     counts14[d]--;
-    const ukeire = calculateUkeire(counts14, totalVisible, fixedMelds);
-    const blocksAfter = analyzeBlocks(counts14);
+    const ukeire = calculateUkeire(counts14, totalVisible, actualFixedMelds);
+    const blocksAfter = analyzeBlocks(counts14, actualFixedMelds);
 
     // 切った牌が赤5かどうか（通常の5があれば通常5を切る前提）
     const lostRedFive = redFiveIdsInHand.includes(d) && counts14[d] === 0 ? 1 : 0;
@@ -442,10 +500,12 @@ export function analyzeHand14(counts14, options = {}) {
       redFiveCount: redFiveAfter,
       seatWind,
       roundWind,
+      fixedMelds: actualFixedMelds,
+      openMelds,
     });
 
     const lookahead = computeLookahead
-      ? evaluateLookahead(counts14, ukeire.ukeireTiles, totalVisible, ukeire.shanten, fixedMelds)
+      ? evaluateLookahead(counts14, ukeire.ukeireTiles, totalVisible, ukeire.shanten, actualFixedMelds)
       : { goodWaitRate: null, avgNextUkeire: null, waitQuality: null };
 
     const discardedStrength = getIsolatedTileStrength(d, doraIds, seatWind, roundWind);
