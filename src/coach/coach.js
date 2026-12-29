@@ -636,18 +636,25 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     return `**【鳴き・ロン判断】${cl.callAdvice.label}**\n\n対象牌：**${tileToShortLabel(cl.tile.id, cl.tile.isRed)}**\n理由：${cl.callAdvice.reason}`;
   }
 
-  // 2. 「さっきの打牌」「前の手」「なんでダメだったの？」（牌名なし）→ 直前打牌を自動参照！
+  // 2. 「一つ前」「1つ前」「さっきの打牌」「前の手」「直前の打牌評価」→ 直前打牌を詳細評価！
   const mentionedTiles = detectMentionedTiles(q);
   const asksAboutPrevious =
     lastDiscard &&
-    mentionedTiles.length === 0 &&
-    /(さっき|前の|直前|切った|だめだっ|ダメだっ|悪かった|ミス|ロス)/.test(q);
+    /(一つ前|ひとつ前|1つ前|１つ前|さっき|前の|直前|切った牌|切った打牌|だめだっ|ダメだっ|悪かった|ミス|ロス|前の1打|さっきの1打)/.test(q);
 
-  if (asksAboutPrevious) {
+  if (asksAboutPrevious && (mentionedTiles.length === 0 || mentionedTiles.includes(lastDiscard.tileId))) {
     const prevAna = lastDiscard.analysis;
     const prevCand = prevAna.candidates.find((c) => c.discard === lastDiscard.tileId);
     if (prevCand) {
-      return `⏪ **さっきの ${lastDiscard.turn}巡目（${tileToShortLabel(lastDiscard.tileId)}切り）** についてですね！\n\n${explainTileDifference(
+      const prevM4 = lastDiscard.context?.match4;
+      let pfNote = '';
+      if (prevM4 && prevM4.threats && prevM4.threats.length > 0 && prevM4.pushFold) {
+        const safeInfo = prevM4.safetyMap?.get(lastDiscard.tileId);
+        pfNote = `\n・当時の押し引き判定：**${prevM4.pushFold.stanceLabel}**（推奨：**${tileToShortLabel(prevM4.pushFold.recommendedDiscard)}切り**）${
+          safeInfo ? `\n・切った ${tileToShortLabel(lastDiscard.tileId)} の安全度：**${safeInfo.label}（${safeInfo.score}/100点）**` : ''
+        }\n`;
+      }
+      return `**1つ前の打牌評価（${lastDiscard.turn}巡目：${tileToShortLabel(lastDiscard.tileId)}切り）**${pfNote}\n${explainTileDifference(
         prevCand,
         prevAna.bestCandidate,
         prevAna,
@@ -862,7 +869,29 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
     const ld = context.lastDiscard;
     const ldCand = ld.analysis.candidates.find((c) => c.discard === ld.tileId);
     const ldBest = ld.analysis.bestCandidate;
-    lastDiscardSection = `\n【直前の打牌（${ld.turn}巡目）】\n- 直前の手牌: ${handToJapaneseString(ld.context?.handTiles || [])}\n- ユーザーが切った牌: ${tileToShortLabel(ld.tileId)}切り (${ldCand?.gradeLabel ?? ''}, 有効牌${ldCand?.ukeireCount ?? '-'}枚)\n- 当時の最善手: ${tileToShortLabel(ldBest.discard)}切り (有効牌${ldBest.ukeireCount}枚)\n`;
+    const ldM4 = ld.context?.match4;
+    const ldSafety = ldM4?.safetyMap?.get(ld.tileId);
+    const ldTop5 = ld.analysis.candidates
+      .slice(0, 5)
+      .map((c, idx) => {
+        const sf =
+          ldM4 && ldM4.threats?.length > 0 && ldM4.safetyMap?.has(c.discard)
+            ? `, 安全度:${ldM4.safetyMap.get(c.discard).label}(${ldM4.safetyMap.get(c.discard).score}点)`
+            : '';
+        return `  ${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${c.gradeLabel}, ${SHANTEN_LABEL(c.shanten)}, 有効牌${c.ukeireKinds}種${c.ukeireCount}枚${sf})`;
+      })
+      .join('\n');
+    const ldPfLine =
+      ldM4 && ldM4.threats?.length > 0 && ldM4.pushFold
+        ? `\n- 当時の押し引き判定: ${ldM4.pushFold.stanceLabel}（推奨: ${tileToShortLabel(ldM4.pushFold.recommendedDiscard)}切り）`
+        : '';
+    const ldSafeLine = ldSafety ? `, 安全度:${ldSafety.label}(${ldSafety.score}点)` : '';
+    lastDiscardSection = `\n【1つ前の打牌（${ld.turn}巡目・振り返り評価用データ）】
+- 当時の手牌(14枚): ${handToJapaneseString(ld.context?.handTiles || [])}（${handToString(ld.context?.handTiles || [])}）
+- ユーザーが切った牌: ${tileToShortLabel(ld.tileId)}切り (順位${ldCand?.rank ?? '-'}位, ${ldCand?.gradeLabel ?? ''}, ${ldCand ? SHANTEN_LABEL(ldCand.shanten) : ''}, 有効牌${ldCand?.ukeireKinds ?? '-'}種${ldCand?.ukeireCount ?? '-'}枚${ldSafeLine})
+- 当時の牌効率最善手: ${tileToShortLabel(ldBest.discard)}切り (有効牌${ldBest.ukeireKinds}種${ldBest.ukeireCount}枚)${ldPfLine}
+- 当時の打牌候補トップ5:
+${ldTop5}\n`;
   }
 
   let match4Section = '';

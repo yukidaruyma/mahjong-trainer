@@ -204,8 +204,8 @@ test('coach: 「何で西がだめなの？」・2牌比較・直前打牌の自
   assert.ok(ans1.includes('西'), `西について回答すべき: ${ans1}`);
   assert.ok(!ans1.startsWith('◎ 發切りは最善手です'), '質問された西を無視して發の定型文を返してはいけない');
 
-  // 2. 西を切った直後（今の手牌にはもう西がない）に「何で西がだめなの？」→ 自動で直前打牌を参照！
-  const ans2 = answerLocalQuestion('何で西がだめなの？', nextAna, null, {
+  // 2. 西を切った直後（今の手牌にはもう西がない）に「何で西がだめなの？」「1つ前に切った牌を評価して」→ 自動で直前打牌を参照！
+  const lastDiscardCtx = {
     handTiles: nextHand.tiles,
     lastDiscard: {
       turn: 3,
@@ -213,8 +213,14 @@ test('coach: 「何で西がだめなの？」・2牌比較・直前打牌の自
       analysis: prevAna,
       context: { handTiles: prevHand.tiles, turn: 3 },
     },
-  });
-  assert.ok(ans2.includes('さっきの 3巡目') && ans2.includes('西'), `直前の西切りを参照すべき: ${ans2}`);
+  };
+  const ans2 = answerLocalQuestion('何で西がだめなの？', nextAna, null, lastDiscardCtx);
+  assert.ok(ans2.includes('3巡目') && ans2.includes('西'), `直前の西切りを参照すべき: ${ans2}`);
+
+  const ansPrev = answerLocalQuestion('1つ前に切った牌を評価して', nextAna, null, lastDiscardCtx);
+  assert.ok(ansPrev.includes('1つ前の打牌評価') && ansPrev.includes('西'), `1つ前の打牌評価を返すべき: ${ansPrev}`);
+  const promptWithPrev = buildGeminiPrompt('1つ前の打牌を評価して', nextAna, null, lastDiscardCtx);
+  assert.ok(promptWithPrev.includes('当時の打牌候補トップ5'), 'Geminiプロンプトに直前打牌の候補トップ5が含まれること');
 
   // 3. 2牌比較（「しゃーと発の違いは？」）
   const ans3 = answerLocalQuestion('しゃーと発の違いは？', prevAna, null, { handTiles: prevHand.tiles });

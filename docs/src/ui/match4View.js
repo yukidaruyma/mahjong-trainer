@@ -33,6 +33,7 @@ export class Match4View {
 
     this.game = new Match4Engine({ totalRounds: 4 });
     this.lastPlayerDiscard = null;
+    this.showPrevDetail = false;
     this.render();
   }
 
@@ -87,11 +88,11 @@ export class Match4View {
     };
   }
 
-  pushCoachContext(announce = false, openDrawer = false) {
+  pushCoachContext(announce = false, openDrawer = false, autoAsk = null) {
     const g = this.game;
     const p = g.players[0];
     const threats = g.getThreatsFor(0);
-    const threatTag = threats.some((t) => t.isRiichi) ? '⚠️相手リーチ中' : threats.length > 0 ? '👀相手仕掛け中' : '通常進行';
+    const threatTag = threats.some((t) => t.isRiichi) ? '相手リーチ中' : threats.length > 0 ? '相手仕掛け中' : '通常進行';
 
     this.onCoachContextUpdate({
       source: 'match4',
@@ -107,7 +108,132 @@ export class Match4View {
       },
       announce,
       openDrawer,
+      autoAsk,
     });
+  }
+
+  renderPrevDiscardCard() {
+    const ld = this.lastPlayerDiscard;
+    if (!ld || !ld.analysis) return '';
+
+    const chosen = ld.analysis.candidates.find((c) => c.discard === ld.tileId);
+    const best = ld.analysis.bestCandidate;
+    if (!chosen || !best) return '';
+
+    const m4 = ld.context?.match4;
+    const hasThreat = m4 && m4.threats && m4.threats.length > 0;
+    const pf = hasThreat ? m4.pushFold : null;
+    const chosenSafety = hasThreat ? m4.safetyMap?.get(ld.tileId) : null;
+    const recTileId = pf ? pf.recommendedDiscard : best.discard;
+    const recCand = ld.analysis.candidates.find((c) => c.discard === recTileId) || best;
+    const recSafety = hasThreat ? m4.safetyMap?.get(recTileId) : null;
+
+    let evalLabel = chosen.gradeLabel;
+    let toneClass =
+      chosen.grade === 'best' ? '' : chosen.grade === 'good' || chosen.grade === 'ok' ? 'is-warn' : 'is-miss';
+
+    if (pf && pf.stance === 'BETAORI' && chosenSafety) {
+      if (chosenSafety.score >= 70 || ld.tileId === recTileId) {
+        evalLabel = `好守備（${chosenSafety.label}）`;
+        toneClass = '';
+      } else {
+        evalLabel = `危険牌放銃リスク（${chosenSafety.label}）`;
+        toneClass = 'is-miss';
+      }
+    }
+
+    const detailHtml = this.showPrevDetail
+      ? (() => {
+          const prevHandStrip = (ld.context?.handTiles || [])
+            .map((t) =>
+              `<span style="${t.id === ld.tileId ? 'outline:2px solid #b45309;border-radius:4px;' : ''}">${renderTileSvg(t.id, { isRed: t.isRed, size: 'xs', isDora: t.id === this.game.doraId })}</span>`
+            )
+            .join('');
+          const rows = ld.analysis.candidates
+            .slice(0, 5)
+            .map((c) => {
+              const sf = hasThreat ? m4.safetyMap?.get(c.discard) : null;
+              return `
+                <tr class="${c.discard === recTileId ? 'is-best-row' : ''} ${c.discard === ld.tileId ? 'is-chosen-row' : ''}">
+                  <td>${c.rank}位</td>
+                  <td><strong>${tileToShortLabel(c.discard)}切り</strong>${c.discard === ld.tileId ? '（あなた）' : ''}</td>
+                  <td>${c.gradeLabel}</td>
+                  <td>${c.ukeireCount}枚 (${c.ukeireKinds}種)</td>
+                  ${hasThreat ? `<td>${sf ? `${sf.label} (${sf.score})` : '-'}</td>` : ''}
+                </tr>
+              `;
+            })
+            .join('');
+          return `
+            <div class="prev-eval-detail">
+              <div class="muted-text" style="font-size:11.5px;margin-bottom:4px;">当時の手牌（枠付きがあなたが切った牌）</div>
+              <div class="yaku-tiles-strip" style="padding:6px;margin-bottom:8px;">${prevHandStrip}</div>
+              <div style="overflow-x:auto;">
+                <table class="analysis-table">
+                  <thead>
+                    <tr>
+                      <th>牌効率</th>
+                      <th>打牌</th>
+                      <th>評価</th>
+                      <th>有効牌</th>
+                      ${hasThreat ? '<th>安全度</th>' : ''}
+                    </tr>
+                  </thead>
+                  <tbody>${rows}</tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        })()
+      : '';
+
+    return `
+      <div class="prev-eval-card ${toneClass}">
+        <div class="flex-between">
+          <div class="prev-eval-tiles">
+            <div class="prev-eval-col">
+              <span class="prev-eval-label">1つ前の打牌（${ld.turn}巡目）</span>
+              <div class="flex-row">
+                ${renderTileSvg(ld.tileId, { isRed: ld.isRed, size: 'sm', isDora: ld.tileId === this.game.doraId })}
+                <div>
+                  <strong>${tileToShortLabel(ld.tileId, ld.isRed)}切り</strong>
+                  <span class="pill" style="margin-left:4px;">${evalLabel}</span>
+                  <div class="muted-text" style="font-size:12px;">
+                    有効牌 ${chosen.ukeireCount}枚${chosenSafety ? ` ／ 安全度 ${chosenSafety.label}(${chosenSafety.score})` : ''}
+                  </div>
+                </div>
+              </div>
+            </div>
+            ${
+              ld.tileId !== recTileId
+                ? `
+              <div class="prev-eval-divider">vs</div>
+              <div class="prev-eval-col">
+                <span class="prev-eval-label">${pf ? `推奨（${pf.stanceLabel}）` : '当時の最善手'}</span>
+                <div class="flex-row">
+                  ${renderTileSvg(recTileId, { size: 'sm', isDora: recTileId === this.game.doraId })}
+                  <div>
+                    <strong>${tileToShortLabel(recTileId)}切り</strong>
+                    <div class="muted-text" style="font-size:12px;">
+                      有効牌 ${recCand.ukeireCount}枚${recSafety ? ` ／ 安全度 ${recSafety.label}(${recSafety.score})` : ''}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `
+                : ''
+            }
+          </div>
+          <div class="flex-row">
+            <button type="button" class="btn btn-outline btn-xs" data-m4-toggle-prev-detail>
+              ${this.showPrevDetail ? '詳細を閉じる' : '当時の候補を見る'}
+            </button>
+            <button type="button" class="btn btn-primary btn-xs" data-m4-eval-prev>この1打をAI評価</button>
+          </div>
+        </div>
+        ${detailHtml}
+      </div>
+    `;
   }
 
   renderOpponentBox(player, isCurrent) {
@@ -533,8 +659,10 @@ export class Match4View {
         ${this.renderPlayerArea()}
       </div>
 
+      ${this.renderPrevDiscardCard()}
+
       ${
-        g.lastTurnFeedback && g.phase !== 'round_over' && g.phase !== 'match_over'
+        g.lastTurnFeedback && g.phase !== 'round_over' && g.phase !== 'match_over' && (!this.lastPlayerDiscard || g.lastTurnFeedback.type === 'warn')
           ? `<div class="feedback-banner ${g.lastTurnFeedback.type === 'miss' ? 'is-miss' : g.lastTurnFeedback.type === 'warn' ? 'is-warn' : ''}">
                ${g.lastTurnFeedback.text}
              </div>`
@@ -559,6 +687,7 @@ export class Match4View {
           this.lastPlayerDiscard = {
             turn: snapTurn,
             tileId: snapTile.id,
+            isRed: snapTile.isRed,
             analysis: snapAnalysis,
             context: {
               handTiles: snapHand,
@@ -567,6 +696,7 @@ export class Match4View {
               match4: snapMatch4,
             },
           };
+          this.showPrevDetail = false;
         }
         this.render();
         this.scheduleCpuIfNeeded();
@@ -643,6 +773,7 @@ export class Match4View {
     this.container.querySelectorAll('[data-m4-next-round]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.lastPlayerDiscard = null;
+        this.showPrevDetail = false;
         this.game.advanceNextRound();
         this.render();
         if (this.game.phase === 'player_turn') this.pushCoachContext(false);
@@ -654,12 +785,34 @@ export class Match4View {
       btn.addEventListener('click', () => {
         this.clearCpuTimer();
         this.lastPlayerDiscard = null;
+        this.showPrevDetail = false;
         this.game.resetMatch();
         this.render();
         if (this.game.phase === 'player_turn') this.pushCoachContext(false);
         else this.scheduleCpuIfNeeded();
       });
     });
+
+    const togglePrevDetail = this.container.querySelector('[data-m4-toggle-prev-detail]');
+    if (togglePrevDetail) {
+      togglePrevDetail.addEventListener('click', () => {
+        this.showPrevDetail = !this.showPrevDetail;
+        this.render();
+      });
+    }
+
+    const evalPrevBtn = this.container.querySelector('[data-m4-eval-prev]');
+    if (evalPrevBtn && this.lastPlayerDiscard) {
+      evalPrevBtn.addEventListener('click', () => {
+        const ld = this.lastPlayerDiscard;
+        const tLabel = tileToShortLabel(ld.tileId, ld.isRed);
+        this.pushCoachContext(
+          false,
+          true,
+          `1つ前に切った${ld.turn}巡目の${tLabel}切りを評価してください。牌効率・押し引き・安全度の観点で良かった点や改善点はありますか？`
+        );
+      });
+    }
 
     const toggleGuide = this.container.querySelector('[data-m4-toggle-guide]');
     if (toggleGuide) {

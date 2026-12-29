@@ -560,6 +560,61 @@ code {
   background: var(--danger-soft);
 }
 
+/* 1つ前の打牌評価カード */
+.prev-eval-card {
+  background: var(--bg-surface);
+  border: 1px solid #b7dcc7;
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.prev-eval-card.is-warn {
+  border-color: #f2d08b;
+  border-left-color: var(--warn);
+  background: #fffdf5;
+}
+
+.prev-eval-card.is-miss {
+  border-color: #f5b8b8;
+  border-left-color: var(--danger);
+  background: #fff8f8;
+}
+
+.prev-eval-tiles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.prev-eval-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.prev-eval-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.prev-eval-divider {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-sub);
+  padding: 0 2px;
+}
+
+.prev-eval-detail {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 /* 解析テーブル — スプレッドシートのようにくっきり見やすい */
 .analysis-table {
   width: 100%;

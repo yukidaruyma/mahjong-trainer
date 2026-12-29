@@ -188,7 +188,7 @@ export class SoloTrainer {
     });
   }
 
-  pushCoachContext(chosenDiscardId = null, announce = false, openDrawer = false) {
+  pushCoachContext(chosenDiscardId = null, announce = false, openDrawer = false, autoAsk = null) {
     const reviewItem = this.reviewIndex !== null ? this.discards[this.reviewIndex] : null;
     const analysis = reviewItem ? reviewItem.analysisSnapshot : this.analysis;
     const handTiles = reviewItem ? reviewItem.handSnapshot : this.hand;
@@ -225,6 +225,7 @@ export class SoloTrainer {
       },
       announce,
       openDrawer,
+      autoAsk,
     });
   }
 
@@ -492,6 +493,58 @@ export class SoloTrainer {
     `;
   }
 
+  renderPrevDiscardCard() {
+    if (this.discards.length === 0 || this.reviewIndex !== null) return '';
+    const last = this.discards[this.discards.length - 1];
+    const chosen = last.chosenCandidate;
+    const best = last.bestCandidate;
+    const isBest = chosen.grade === 'best';
+    const diff = best.ukeireCount - chosen.ukeireCount;
+    const toneClass =
+      chosen.grade === 'best' ? '' : chosen.grade === 'good' || chosen.grade === 'ok' ? 'is-warn' : 'is-miss';
+
+    return `
+      <div class="prev-eval-card ${toneClass}">
+        <div class="flex-between">
+          <div class="prev-eval-tiles">
+            <div class="prev-eval-col">
+              <span class="prev-eval-label">1つ前の打牌（${last.turn}巡目）</span>
+              <div class="flex-row">
+                ${renderTileSvg(last.tile.id, { isRed: last.tile.isRed, size: 'sm', isDora: last.tile.id === this.doraId })}
+                <div>
+                  <strong>${tileToShortLabel(last.tile.id, last.tile.isRed)}切り</strong>
+                  <span class="pill" style="margin-left:4px;">${chosen.gradeLabel}</span>
+                  <div class="muted-text" style="font-size:12px;">有効牌 ${chosen.ukeireKinds}種${chosen.ukeireCount}枚（${chosen.rank}位）</div>
+                </div>
+              </div>
+            </div>
+            ${
+              !isBest
+                ? `
+              <div class="prev-eval-divider">vs</div>
+              <div class="prev-eval-col">
+                <span class="prev-eval-label">当時の最善手</span>
+                <div class="flex-row">
+                  ${renderTileSvg(best.discard, { size: 'sm', isDora: best.discard === this.doraId })}
+                  <div>
+                    <strong>${tileToShortLabel(best.discard)}切り</strong>
+                    <div class="muted-text" style="font-size:12px;">有効牌 ${best.ukeireKinds}種${best.ukeireCount}枚${diff > 0 ? `（ロス ${diff}枚）` : '（形・打点優位）'}</div>
+                  </div>
+                </div>
+              </div>
+            `
+                : ''
+            }
+          </div>
+          <div class="flex-row">
+            <button type="button" class="btn btn-outline btn-xs" data-review-idx="${this.discards.length - 1}">当時の手牌を見る</button>
+            <button type="button" class="btn btn-primary btn-xs" data-solo-eval-prev>この1打をAI評価</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   render() {
     const stats = this.getRoundStats();
     const isReview = this.reviewIndex !== null;
@@ -750,19 +803,15 @@ export class SoloTrainer {
         </div>
       </div>
 
-      <!-- 直前打牌フィードバック -->
+      <!-- 1つ前の打牌評価カード -->
+      ${this.renderPrevDiscardCard()}
+
+      <!-- 操作メッセージ（警告・Undo等） -->
       ${
-        this.lastFeedback && !isReview
+        this.lastFeedback && !isReview && this.lastFeedback.reviewTarget === undefined
           ? `
         <div class="feedback-banner ${this.lastFeedback.type === 'miss' ? 'is-miss' : this.lastFeedback.type === 'warn' ? 'is-warn' : ''}">
-          <div class="flex-between">
-            <span>${this.lastFeedback.text}</span>
-            ${
-              this.lastFeedback.reviewTarget !== undefined
-                ? `<button type="button" class="btn btn-outline btn-xs" data-review-idx="${this.lastFeedback.reviewTarget}">🔍 この1打を詳しく見る</button>`
-                : ''
-            }
-          </div>
+          <span>${this.lastFeedback.text}</span>
         </div>
       `
           : ''
@@ -911,6 +960,20 @@ export class SoloTrainer {
         this.reviewIndex = null;
         this.render();
         this.pushCoachContext(null, false, false);
+      });
+    }
+
+    const evalPrevBtn = this.container.querySelector('[data-solo-eval-prev]');
+    if (evalPrevBtn && this.discards.length > 0) {
+      evalPrevBtn.addEventListener('click', () => {
+        const last = this.discards[this.discards.length - 1];
+        const tLabel = tileToShortLabel(last.tile.id, last.tile.isRed);
+        this.pushCoachContext(
+          null,
+          false,
+          true,
+          `1つ前に切った${last.turn}巡目の${tLabel}切りを評価してください。良かった点や、もっと良い打牌があれば理由も教えてください。`
+        );
       });
     }
 

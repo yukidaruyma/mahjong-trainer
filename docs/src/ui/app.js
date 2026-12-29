@@ -20,19 +20,19 @@ import { Match4View } from './match4View.js';
 const SETTINGS_KEY = 'janri_ai_settings_v1';
 
 const QUICK_CHIPS_EFFICIENCY = [
+  { q: '1つ前に切った牌を評価して', label: '1つ前の打牌を評価' },
   { q: 'なんでこれを打つのが良いの？', label: 'なんでこれが良いの？' },
   { q: '5ブロックで見るとどうなる？', label: '5ブロックで見ると？' },
   { q: '有効牌（嬉しいツモ）を教えて', label: '有効牌を教えて' },
   { q: '他の候補トップ5を比較して', label: '他の候補と比較' },
-  { q: 'どんな役や打点が狙える？', label: '狙える役・打点は？' },
 ];
 
 const QUICK_CHIPS_MATCH4 = [
+  { q: '1つ前に切った牌を評価して', label: '1つ前の打牌を評価' },
   { q: 'ここは押すべき？オリるべき？', label: '押すべき？オリるべき？' },
   { q: '一番安全な牌はどれ？', label: '一番安全な牌は？' },
   { q: 'なんでこれを打つのが良いの？', label: 'なんでこれが良いの？' },
   { q: '鳴き・リーチはどう判断する？', label: '鳴き・リーチ判断' },
-  { q: '他の候補トップ5を比較して', label: '他の候補と比較' },
 ];
 
 class MahjongTrainerApp {
@@ -393,6 +393,9 @@ class MahjongTrainerApp {
     }
     if (ctx.openDrawer && window.innerWidth <= 1120 && this.openCoachDrawer) {
       this.openCoachDrawer();
+    }
+    if (ctx.autoAsk) {
+      this.handleUserQuestion(ctx.autoAsk);
     }
   }
 
