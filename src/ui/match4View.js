@@ -187,6 +187,7 @@ export class Match4View {
         })()
       : '';
 
+    const showVs = pf ? ld.tileId !== recTileId : chosen.grade !== 'best' && ld.tileId !== recTileId;
     return `
       <div class="prev-eval-card ${toneClass}">
         <div class="flex-between">
@@ -205,7 +206,7 @@ export class Match4View {
               </div>
             </div>
             ${
-              ld.tileId !== recTileId
+              showVs
                 ? `
               <div class="prev-eval-divider">vs</div>
               <div class="prev-eval-col">

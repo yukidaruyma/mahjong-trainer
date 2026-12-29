@@ -372,50 +372,52 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
   if (!hasNaturalYaku) {
     return {
       recommend: 'RIICHI',
-      label: '🔴 即リーチ推奨（役なし）',
-      reason: 'ダマテンでは役がなくロンできません。即リーチでアガリと裏ドラ・一発を狙いましょう！',
+      label: '即リーチ推奨（役なし）',
+      reason: 'ダマテンでは役がなくロンできません。即リーチでアガリと裏ドラ・一発を狙いましょう。',
     };
   }
 
   if (doraCount >= 3 && hasNaturalYaku && opponentRiichiCount === 0) {
     return {
       recommend: 'DAMA',
-      label: '🤫 ダマテン有力（満貫確定級）',
-      reason: 'すでに役あり＋ドラ3枚以上の満貫クラス！リーチで相手を警戒させず、出アガリ率を高めるダマテンも非常に強力です。',
+      label: 'ダマテン有力（満貫確定級）',
+      reason: 'すでに役あり＋ドラ3枚以上の満貫クラスのため、他家に警戒されず出アガリ率を高めるダマテンも有力です。',
     };
   }
 
   if (opponentRiichiCount === 0) {
     return {
       recommend: 'RIICHI',
-      label: '🔴 先制即リーチ推奨',
+      label: '先制即リーチ推奨',
       reason: isGoodWait
-        ? '良形先制テンパイ！現代麻雀では先制リーチで打点アップ＆他家をオリさせる期待値が圧倒的に高いです。'
-        : '先制テンパイなら愚形でも基本は即リーチがセオリー。相手の手を止めて1人旅に持ち込みましょう。',
+        ? '良形先制テンパイです。現代麻雀では先制リーチで打点アップと他家への抑止力を得る期待値が非常に高いです。'
+        : '先制テンパイなら愚形でも基本は即リーチがセオリーです。相手の手を止めて主導権を取りましょう。',
     };
   }
 
   if (isGoodWait || isDealer || doraCount >= 1) {
     return {
       recommend: 'RIICHI',
-      label: '🔴 追いかけリーチ推奨',
+      label: '追いかけリーチ推奨',
       reason: '先制リーチ相手でも良形・打点ありなら追いかけリーチでめくり合うのが期待値プラスです。',
     };
   }
 
   return {
     recommend: 'DAMA',
-    label: '🤫 ダマテン検討（対先制リーチ）',
+    label: 'ダマテン検討（対先制リーチ）',
     reason: '相手が先制リーチ中でこちらは愚形・安手のため、危険牌を引いたらオリられるダマテンも有力な選択です。',
   };
 }
 
 /**
- * 鳴き（ポン・チー）の推奨判断
+ * 鳴き（ポン・チー）の推奨判断（門前時／すでに副露済み時を明確に区別）
  */
 export function evaluateCallDecision(closedCounts, openMelds, callOption, opts = {}) {
   const { doraId = -1, seatWind = 27, roundWind = 27, turn = 6, opponentRiichiCount = 0 } = opts;
+  const alreadyOpen = openMelds.length > 0;
   const currentSh = calculateShanten(closedCounts, openMelds.length).shanten;
+  const callName = callOption.type === 'pon' ? 'ポン' : 'チー';
 
   // 鳴いた後の手牌（1枚切る前提）での最小シャンテン数を計算
   const afterCounts = closedCounts.slice();
@@ -431,58 +433,101 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
 
   const improvesShanten = minShAfter < currentSh;
   const tileId = callOption.targetTileId;
-  const isYakuhaiPon =
-    callOption.type === 'pon' && (isDragon(tileId) || tileId === seatWind || tileId === roundWind);
+  const isYakuhaiTile = (id) => isDragon(id) || id === seatWind || id === roundWind;
+  const isYakuhaiPon = callOption.type === 'pon' && isYakuhaiTile(tileId);
+
+  // すでに副露で役牌（白・發・中・自風・場風）のポンが確定しているか
+  const hasConfirmedYakuhai = openMelds.some((m) => {
+    const firstId = typeof m.tiles[0] === 'number' ? m.tiles[0] : m.tiles[0]?.id;
+    return (m.type === 'pon' || m.type === 'koutsu') && isYakuhaiTile(firstId);
+  });
 
   // 喰いタン可能性
   const allTanyaoPossible =
     callOption.meldTiles.every((t) => isSimple(t)) &&
-    openMelds.every((m) => m.tiles.every((t) => isSimple(t)));
+    openMelds.every((m) =>
+      m.tiles.every((t) => isSimple(typeof t === 'number' ? t : t.id))
+    );
 
   // ドラ枚数
   let doraTotal = 0;
   if (doraId >= 0) {
     doraTotal += closedCounts[doraId] || 0;
     if (tileId === doraId) doraTotal++;
+    for (const m of openMelds) {
+      for (const t of m.tiles) {
+        if ((typeof t === 'number' ? t : t.id) === doraId) doraTotal++;
+      }
+    }
   }
 
+  // 1. 相手リーチ中でテンパイしない仕掛けは守備力が落ちるためスルー
   if (opponentRiichiCount > 0 && minShAfter > 0) {
     return {
       recommend: 'SKIP',
-      label: '⏭️ スルー推奨（相手リーチ中）',
-      reason: '相手がリーチ中で鳴いてもテンパイしないため、手牌を短くするとベタオリできなくなります。基本スルーが安全です。',
+      label: 'スルー推奨（相手リーチ中）',
+      reason: '相手がリーチ中で鳴いてもテンパイしないため、手牌を短くするとベタオリできなくなります。ここはスルーが安全です。',
     };
   }
 
-  if (isYakuhaiPon && (improvesShanten || turn >= 5)) {
+  // 2. 役牌ポン（門前でも副露済みでも超強力）
+  if (isYakuhaiPon && (improvesShanten || turn >= 5 || alreadyOpen)) {
     return {
       recommend: 'CALL',
-      label: `📣 ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
-      reason: `役牌（${tileToShortLabel(tileId)}）が確定し、アガリ速度が大きく上がります！現代麻雀では役牌ポンで先手を取るのが非常に強力です。`,
+      label: `ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
+      reason: `役牌（${tileToShortLabel(tileId)}）が確定し、アガリ速度が大きく上がります。先手を取るうえで非常に強力な仕掛けです。`,
     };
   }
 
-  if (minShAfter === 0 && (isYakuhaiPon || allTanyaoPossible || openMelds.length > 0)) {
+  // 3. 鳴いて即テンパイ
+  if (minShAfter === 0 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible || alreadyOpen)) {
     return {
       recommend: 'CALL',
-      label: `📣 ${callOption.type === 'pon' ? 'ポン' : 'チー'}推奨（即テンパイ！）`,
-      reason: '鳴けば即テンパイ！役が成立するならスピード優先で仕掛けてアガリを取りに行きましょう。',
+      label: `${callName}推奨（即テンパイ）`,
+      reason: '鳴けば即テンパイになります。役が成立するならスピード優先で仕掛けてアガリを取りに行きましょう。',
     };
   }
 
-  if (improvesShanten && doraTotal >= 2 && (allTanyaoPossible || openMelds.length > 0)) {
+  // 4. すでに副露済み（非門前）のときの判断 — 絶対に「門前リーチ」とは言わない！
+  if (alreadyOpen) {
+    if (!improvesShanten) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（シャンテン進まず）',
+        reason: '鳴いてもシャンテン数が進まないため、手牌を短くして守備力を下げるメリットがありません。スルーが基本です。',
+      };
+    }
+    if (hasConfirmedYakuhai || allTanyaoPossible) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（仕掛け進行・${minShAfter}シャンテンへ）`,
+        reason: hasConfirmedYakuhai
+          ? `すでに役牌が確定して副露しているため、門前には戻れません。ここで${callName}して${minShAfter}シャンテンへ進め、先制アガリを狙うのがセオリーです。`
+          : `すでに副露して仕掛けているため、ここで${callName}してスピードを上げ、${minShAfter}シャンテンへ進めるのが有力です。`,
+      };
+    }
+    return {
+      recommend: 'SKIP',
+      label: 'スルー推奨（役の見込み確認）',
+      reason: 'すでに副露していますが、役がまだ確定していないため安易に鳴くとアガれなくなるリスクがあります。役牌やタンヤオの形が見えてから進めましょう。',
+    };
+  }
+
+  // 5. 門前からの高打点仕掛け（ドラ2以上＋喰いタン可能）
+  if (improvesShanten && doraTotal >= 2 && allTanyaoPossible) {
     return {
       recommend: 'CALL',
-      label: `📣 ${callOption.type === 'pon' ? 'ポン' : 'チー'}有力（ドラ${doraTotal}・速度重視）`,
-      reason: `ドラが${doraTotal}枚あり鳴いても高打点が見込めます。スピードを上げて先制アガリを狙う価値が高いです。`,
+      label: `${callName}有力（ドラ${doraTotal}・速度重視）`,
+      reason: `ドラが${doraTotal}枚あり鳴いても高打点が見込めます。喰いタンでスピードを上げて先制アガリを狙う価値が高いです。`,
     };
   }
 
+  // 6. 門前状態での基本スルー
   return {
     recommend: 'SKIP',
-    label: '⏭️ スルー推奨（門前重視）',
+    label: 'スルー推奨（門前重視）',
     reason: improvesShanten
       ? '鳴くとリーチ・平和などの門前役が消え、守備力も下がります。ここはスルーして門前リーチを目指す方が期待値が高いです。'
-      : '鳴いてもシャンテン数が進まないため、わざわざ手牌を短くするメリットがありません。スルーがセオリーです。',
+      : '鳴いてもシャンテン数が進まないため、わざわざ門前を崩すメリットがありません。スルーがセオリーです。',
   };
 }

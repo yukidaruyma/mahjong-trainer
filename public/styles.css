@@ -1437,10 +1437,14 @@ body.is-fullscreen-mode .coach-panel {
   top: 8px;
 }
 
+body.is-fullscreen-mode .coach-header {
+  padding-right: 98px;
+}
+
 .fullscreen-exit-btn {
   position: fixed;
-  top: calc(8px + env(safe-area-inset-top, 0px));
-  right: 12px;
+  top: calc(15px + env(safe-area-inset-top, 0px));
+  right: 20px;
   z-index: 180;
   background: rgba(27, 36, 44, 0.85);
   color: #fff;

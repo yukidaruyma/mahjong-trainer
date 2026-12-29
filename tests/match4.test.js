@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { emptyCounts, parseHandString, tileToCode } from '../src/engine/tiles.js';
 import { evaluateWinningHand } from '../src/engine/scoring.js';
 import {
+  evaluateCallDecision,
   evaluateHandSafety,
   evaluatePushFold,
   evaluateTileSafetyAgainst,
@@ -206,4 +207,17 @@ test('Match4Engine(エッジケース): 鳴き直後の食い替え禁止・見�
   assert.equal(game2.riichiSticks, 0);
   const sumAfterRon = game2.scores.reduce((a, b) => a + b, 0);
   assert.equal(sumAfterRon, 100000, 'リーチ宣言牌ロン後も点棒合計は100,000点で完全保存されること');
+
+  // 3. すでに白をポン済み（非門前）の状態で急所6索を5-7でチーできる場合：門前リーチと言わずCALL推奨になること！
+  const handOpen = parseHandString('12m3344p57s17z').counts; // 10枚＋白ポン1副露
+  const openMelds = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  const chi6s = {
+    type: 'chi',
+    targetTileId: 23, // 6s
+    consumeIds: [22, 24], // 5s, 7s
+    meldTiles: [22, 23, 24],
+  };
+  const advice = evaluateCallDecision(handOpen, openMelds, chi6s, { doraId: 27, seatWind: 30, roundWind: 27, turn: 4 });
+  assert.equal(advice.recommend, 'CALL', '白ポン済みでシャンテン数が進む6索チーはCALL推奨であるべき');
+  assert.ok(!advice.reason.includes('門前リーチ'), 'すでに副露済みの局面で「門前リーチ」と解説してはいけない');
 });
