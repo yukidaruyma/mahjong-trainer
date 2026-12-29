@@ -198,20 +198,20 @@ export class NanikiruTrainer {
           <div class="flex-between">
             <div>
               <strong style="font-size:15px;">
-                ${chosenCand.grade === 'best' ? '🎉 正解！最善手です！' : `${chosenCand.gradeLabel}（あなた：${tileToShortLabel(chosenCand.discard)}切り ／ 推奨：${tileToShortLabel(this.analysis.bestCandidate.discard)}切り）`}
+                ${chosenCand.grade === 'best' ? '正解：最善手です' : `${chosenCand.gradeLabel}（あなた：${tileToShortLabel(chosenCand.discard)}切り ／ 推奨：${tileToShortLabel(this.analysis.bestCandidate.discard)}切り）`}
               </strong>
               <p style="margin:6px 0 0;">${p.explanation}</p>
             </div>
             <div class="flex-row">
-              <button type="button" class="btn btn-outline btn-sm" data-nk-ask-coach>💬 AIコーチに聞く</button>
+              <button type="button" class="btn btn-outline btn-sm" data-nk-ask-coach>解説を開く</button>
               <button type="button" class="btn btn-outline btn-sm" data-nk-retry>もう1回</button>
-              <button type="button" class="btn btn-gold btn-sm" data-nk-select="${nextProblem.id}">次の問題へ →</button>
+              <button type="button" class="btn btn-primary btn-sm" data-nk-select="${nextProblem.id}">次の問題へ</button>
             </div>
           </div>
         </div>
 
         <div class="card">
-          <h4 style="margin:0 0 10px;font-size:14px;">📊 打牌候補の厳密比較</h4>
+          <h4 style="margin:0 0 10px;font-size:14px;">打牌候補の比較</h4>
           <div style="overflow-x:auto;">
             <table class="analysis-table">
               <thead>
@@ -270,14 +270,14 @@ export class NanikiruTrainer {
           </div>
           ${
             !isAnswered
-              ? `<button type="button" class="btn btn-outline btn-xs" data-nk-hint>${this.showHint ? 'ヒントを隠す' : '💡 ヒントを見る'}</button>`
+              ? `<button type="button" class="btn btn-outline btn-xs" data-nk-hint>${this.showHint ? 'ヒントを隠す' : 'ヒントを見る'}</button>`
               : ''
           }
         </div>
 
         ${
           this.showHint && !isAnswered
-            ? `<div class="study-callout" style="margin-top:10px;"><strong>💡 ヒント：</strong>${p.hint}</div>`
+            ? `<div class="study-callout" style="margin-top:10px;"><strong>ヒント：</strong>${p.hint}</div>`
             : ''
         }
       </div>

@@ -51,9 +51,9 @@ export class StudyView {
 
   renderEfficiencyDojo() {
     const subTabs = [
-      { id: 'lessons', label: '📖 7ステップ徹底講座' },
-      { id: 'shapelab', label: '🔬 最強複合形＆変化ラボ' },
-      { id: 'drill', label: '🎯 有効牌カウント特訓ドリル（6問）' },
+      { id: 'lessons', label: '7ステップ講座' },
+      { id: 'shapelab', label: '複合形＆変化ラボ' },
+      { id: 'drill', label: '有効牌カウントドリル（6問）' },
     ]
       .map(
         (t) =>
@@ -97,8 +97,8 @@ export class StudyView {
             <div class="shape-draw-row">
               ${renderTileSvg(tid, { size: 'sm' })}
               <div>
-                <strong>${tileToShortLabel(tid)} を引くと…</strong>
-                <div style="font-size:12.5px;color:#d6e2e8;">${gd.result}</div>
+                <strong>${tileToShortLabel(tid)} を引くと</strong>
+                <div style="font-size:12.5px;color:var(--text-sub);">${gd.result}</div>
               </div>
             </div>
           `;
@@ -107,24 +107,24 @@ export class StudyView {
 
       innerHtml = `
         <div class="card">
-          <h3 style="margin:0 0 8px;font-size:15.5px;">🔬 最強複合形＆変化ラボ</h3>
+          <h3 style="margin:0 0 8px;font-size:15.5px;">複合形＆変化ラボ</h3>
           <p class="muted-text" style="margin:0 0 10px;">
-            実戦で勝率を劇的に上げる7つの定番形です。ボタンを切り替えて「どの牌を引くとどう強くなるか」を視覚で覚えましょう！
+            実戦で勝率に直結する7つの定番形です。ボタンを切り替えて、どの牌を引くとどう変化するかを確認できます。
           </p>
           <div class="flex-row mb-12">${buttons}</div>
 
           <div class="mahjong-table" style="padding:14px;margin-bottom:12px;">
             <div class="flex-between mb-8">
-              <strong style="font-size:16px;color:var(--gold);">${shape.name}</strong>
+              <strong style="font-size:15.5px;color:#fde68a;">${shape.name}</strong>
               <span class="pill pill--emerald">${shape.category}</span>
             </div>
             <div class="hand-row" style="padding:10px 0;">
               ${renderTileStrip(shape.tiles, 'lg')}
             </div>
-            <p style="margin:8px 0 0;font-size:13px;text-align:center;color:#ecfdf5;">${shape.summary}</p>
+            <p style="margin:8px 0 0;font-size:13px;text-align:center;color:#f3f6f4;">${shape.summary}</p>
           </div>
 
-          <h4 style="margin:0 0 8px;font-size:13.5px;">✨ この形に引くと嬉しい牌（進化パターン）</h4>
+          <h4 style="margin:0 0 8px;font-size:13.5px;">有効なツモと変化パターン</h4>
           <div class="shape-draws-grid">${drawsHtml}</div>
         </div>
       `;
@@ -155,11 +155,11 @@ export class StudyView {
       innerHtml = `
         <div class="card">
           <div class="flex-between mb-8">
-            <h3 style="margin:0;font-size:15.5px;">🎯 有効牌（受け入れ枚数）カウント特訓（第 ${this.ukeDrillIndex + 1} / ${UKEIRE_DRILLS.length} 問）</h3>
-            <button type="button" class="btn btn-gold btn-xs" data-uk-next>次の問題 →</button>
+            <h3 style="margin:0;font-size:15.5px;">有効牌カウントドリル（第 ${this.ukeDrillIndex + 1} / ${UKEIRE_DRILLS.length} 問）</h3>
+            <button type="button" class="btn btn-primary btn-xs" data-uk-next>次の問題</button>
           </div>
           <p class="muted-text" style="margin:0 0 8px;">
-            牌効率の最強トレーニングは「パッと見て有効牌が何枚あるか数えること」。13枚をブロックに分けて数えてみましょう！
+            13枚をブロックに分けて、シャンテン数が進む有効牌の総数を数えてみましょう。
           </p>
           <div class="pill pill--gold mb-8">${d.title}</div>
           <div class="yaku-tiles-strip" style="padding:12px;justify-content:center;">${renderTileStrip(d.hand13, 'md')}</div>
@@ -170,10 +170,10 @@ export class StudyView {
             this.ukeDrillSelected !== null
               ? `
             <div class="feedback-banner ${this.ukeDrillSelected === d.answerIdx ? '' : 'is-miss'}">
-              <strong>${this.ukeDrillSelected === d.answerIdx ? '◎ 正解！完璧なカウントです！' : '✕ 惜しい！数え方のコツをチェックしよう'}</strong>
+              <strong>${this.ukeDrillSelected === d.answerIdx ? '正解です' : '不正解（数え方の確認）'}</strong>
               <p style="margin:6px 0 8px;">${d.explanation}</p>
               <div style="font-size:12px;font-weight:700;margin-bottom:6px;">
-                🔍 数理エンジン検算：全 ${uke.ukeireKinds}種 ${uke.ukeireCount}枚
+                有効牌一覧：全 ${uke.ukeireKinds}種 ${uke.ukeireCount}枚
               </div>
               <div class="flex-row">${ukeTilesVisual}</div>
             </div>
@@ -185,11 +185,11 @@ export class StudyView {
     }
 
     return `
-      <div class="card" style="background:linear-gradient(135deg, rgba(16,185,129,0.22), rgba(22,32,38,0.92)); border-color: rgba(52,211,153,0.4);">
-        <span class="pill pill--gold mb-8">牌効率・重点集中カリキュラム</span>
-        <h2 style="margin:4px 0 8px;font-size:19px;">🀄 牌効率マスター道場</h2>
+      <div class="card">
+        <span class="pill pill--emerald mb-8">牌効率カリキュラム</span>
+        <h2 style="margin:4px 0 6px;font-size:18px;">牌効率マスター道場</h2>
         <p class="muted-text" style="margin:0 0 12px;">
-          「知識（7ステップ）→ 形の暗記（複合形ラボ）→ カウント実践（有効牌ドリル）」の3段階で、迷わず最善手を選べる牌効率の土台を作ります。
+          基礎理論（7ステップ）→ 複合形の確認 → 有効牌カウントの順に進めると定着しやすくなります。
         </p>
         <div class="flex-row">${subTabs}</div>
       </div>
@@ -219,12 +219,12 @@ export class StudyView {
             <strong style="font-size:14px;">${y.name}</strong>
             <span class="pill pill--gold" style="padding:2px 8px;font-size:11px;">${y.han}</span>
           </div>
-          <div class="flex-row mb-8" style="font-size:11.5px;color:var(--text-muted);">
+          <div class="flex-row mb-8" style="font-size:12px;color:var(--text-sub);">
             <span>${y.naki}</span>
             <span>／ 実戦頻度: <strong style="color:var(--gold);">${y.freq}</strong></span>
           </div>
           <div class="yaku-tiles-strip">${renderTileStrip(y.example, 'xs')}</div>
-          <p style="margin:6px 0 0;font-size:12.5px;color:#d6e2e8;">${y.desc}</p>
+          <p style="margin:6px 0 0;font-size:12.5px;color:var(--text-main);">${y.desc}</p>
         </div>
       `
       )
@@ -284,7 +284,7 @@ export class StudyView {
           ・<strong>40符</strong>：門前ロンで暗刻やカンチャン・単騎が1つでも付くと40符！子ロン 1,300 → 2,600 → 5,200 → 満貫8,000
         </div>
 
-        <h4 style="margin:14px 0 8px;">🧮 インタラクティブ点数計算機</h4>
+        <h4 style="margin:14px 0 8px;">点数計算機</h4>
         <div class="calc-controls">
           <div>
             <label class="form-label">翻数（ハン）</label>
@@ -326,10 +326,10 @@ export class StudyView {
         <div class="score-result-box">
           <div class="muted-text">${this.calcDealer ? '親' : '子'}・${this.calcTsumo ? 'ツモ' : 'ロン'}・${this.calcHan}翻 ${this.calcHan >= 5 ? '' : `${this.calcFu}符`} ${pts.limitName ? `【${pts.limitName}】` : ''}</div>
           <div class="score-big">${pts.text}</div>
-          <div style="font-size:12px;color:var(--text-muted);">合計収入：${pts.total.toLocaleString()}点</div>
+          <div style="font-size:12px;color:var(--text-sub);">合計収入：${pts.total.toLocaleString()}点</div>
         </div>
 
-        <h4 style="margin:14px 0 8px;">📋 早見表（現在選択中：${this.calcDealer ? '親' : '子'}・${this.calcTsumo ? 'ツモ' : 'ロン'}）</h4>
+        <h4 style="margin:14px 0 8px;">点数早見表（${this.calcDealer ? '親' : '子'}・${this.calcTsumo ? 'ツモ' : 'ロン'}）</h4>
         <div style="overflow-x:auto;">
           <table class="analysis-table">
             <thead>
@@ -342,8 +342,8 @@ export class StudyView {
 
       <div class="card">
         <div class="flex-between mb-8">
-          <h4 style="margin:0;">🎯 実践・点数計算クイズ（第 ${this.quizIndex + 1} / ${SCORING_QUIZZES.length} 問）</h4>
-          <button type="button" class="btn btn-outline btn-xs" data-quiz-next>次のクイズ →</button>
+          <h4 style="margin:0;">点数計算クイズ（第 ${this.quizIndex + 1} / ${SCORING_QUIZZES.length} 問）</h4>
+          <button type="button" class="btn btn-outline btn-xs" data-quiz-next>次のクイズ</button>
         </div>
         <div class="yaku-tiles-strip">${renderTileStrip(q.hand, 'sm')}</div>
         <p style="font-weight:700;margin:8px 0 10px;">${q.question}</p>
@@ -383,7 +383,7 @@ export class StudyView {
           : '';
         return `
           <div class="card">
-            <h3 style="margin:0 0 10px;font-size:15.5px;color:var(--gold);">${sec.heading}</h3>
+            <h3 style="margin:0 0 10px;font-size:15.5px;color:var(--accent);">${sec.heading}</h3>
             ${paras}
             ${bullets}
             ${callout}
@@ -394,9 +394,9 @@ export class StudyView {
       .join('');
 
     return `
-      <div class="card" style="background:linear-gradient(135deg, rgba(27,107,70,0.3), rgba(22,32,38,0.9));">
-        <span class="pill pill--gold mb-8">${chapter.badge}</span>
-        <h2 style="margin:4px 0 6px;font-size:19px;">${chapter.title}</h2>
+      <div class="card">
+        <span class="pill pill--emerald mb-8">${chapter.badge}</span>
+        <h2 style="margin:4px 0 6px;font-size:18px;">${chapter.title}</h2>
         <p class="muted-text" style="margin:0;">${chapter.summary}</p>
       </div>
       ${sectionsHtml}

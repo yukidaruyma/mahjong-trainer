@@ -18,9 +18,9 @@ import { renderTileButtonHtml, renderTileSvg } from './tileSvg.js';
 const MAX_TURNS = 18;
 
 const SHANTEN_TEXT = (sh) => {
-  if (sh === -1) return '🎉 アガリ！';
-  if (sh === 0) return '🔥 テンパイ！';
-  if (sh === 1) return '⚡ イーシャンテン';
+  if (sh === -1) return '和了';
+  if (sh === 0) return 'テンパイ';
+  if (sh === 1) return '1シャンテン';
   return `${sh}シャンテン`;
 };
 
@@ -465,9 +465,9 @@ export class SoloTrainer {
 
     const statusBadge =
       blocks.blockStatus === 'ideal'
-        ? '<span class="pill pill--emerald">ちょうど5ブロック（理想形）</span>'
+        ? '<span class="pill pill--emerald">5ブロック（適正）</span>'
         : blocks.blockStatus === 'over'
-        ? `<span class="pill" style="border-color:var(--rose);color:var(--rose);">${blocks.blockCount}ブロック（過多：弱いターツを払う）</span>`
+        ? `<span class="pill" style="border-color:#fca5a5;color:#fecaca;">${blocks.blockCount}ブロック（過多：弱いターツを払う）</span>`
         : `<span class="pill pill--gold">${blocks.blockCount}ブロック（不足：強い孤立牌を残す）</span>`;
 
     const groupsHtml = groups
@@ -484,7 +484,7 @@ export class SoloTrainer {
     return `
       <div class="block-viz-bar">
         <div class="flex-between mb-8">
-          <strong style="font-size:12px;">🧩 5ブロック視覚分解（現在の手牌構造）</strong>
+          <strong style="font-size:12px;">5ブロック分解</strong>
           ${statusBadge}
         </div>
         <div class="block-viz-groups">${groupsHtml}</div>
@@ -598,64 +598,61 @@ export class SoloTrainer {
         .map((y) => `<span class="pill pill--gold">${y.name} (${y.han}翻)</span>`)
         .join(' ');
       endBannerHtml = `
-        <div class="card" style="border-color: var(--gold); background: linear-gradient(135deg, rgba(245,185,66,0.16), rgba(16,185,129,0.12));">
+        <div class="card" style="border-color: var(--accent); background: var(--accent-soft);">
           <div class="flex-between">
             <div>
-              <h3 style="margin:0 0 6px; color: var(--gold);">🎉 ツモアガリ！（${this.turn}巡目）</h3>
+              <h3 style="margin:0 0 6px; color: var(--accent);">ツモアガリ（${this.turn}巡目）</h3>
               <div class="flex-row mb-8">${yakuChips}</div>
-              <div style="font-size:22px; font-weight:900;">
+              <div style="font-size:20px; font-weight:900;">
                 ${this.winEval.isYakuman ? this.winEval.points.limitName : `${this.winEval.han}翻 ${this.winEval.fu}符 ${this.winEval.points.limitName}`}
                 — ${this.winEval.points.text}（計 ${this.winEval.points.total.toLocaleString()}点）
               </div>
               <div class="muted-text mt-12">符内訳：${this.winEval.fuDetails.join(' / ')}</div>
             </div>
-            <button type="button" class="btn btn-gold" data-solo-new>次の局を打つ</button>
+            <button type="button" class="btn btn-primary" data-solo-new>次の局を打つ</button>
           </div>
         </div>
       `;
     } else if (this.status === 'exhausted') {
       const finalSh = this.discards[this.discards.length - 1]?.chosenCandidate?.shanten ?? 1;
       endBannerHtml = `
-        <div class="card" style="border-color: var(--sky);">
+        <div class="card">
           <div class="flex-between">
             <div>
-              <h3 style="margin:0 0 6px;">🏁 18巡終了（${finalSh === 0 ? 'テンパイ流局！' : `${finalSh}シャンテン`}）</h3>
-              <p class="muted-text" style="margin:0;">河の捨て牌をクリックすると、その巡目の手牌を再現してAIコーチに振り返り質問ができます！</p>
+              <h3 style="margin:0 0 6px;">18巡終了（${finalSh === 0 ? 'テンパイ流局' : `${finalSh}シャンテン`}）</h3>
+              <p class="muted-text" style="margin:0;">河の牌をクリックすると、その巡目の手牌を再現して振り返れます。</p>
             </div>
-            <button type="button" class="btn btn-primary" data-solo-new>新しい配牌で打つ</button>
+            <button type="button" class="btn btn-primary" data-solo-new>新しい配牌</button>
           </div>
         </div>
       `;
     }
 
     this.container.innerHTML = `
-      <!-- コントロールバー -->
-      <div class="card" style="padding: 12px 16px;">
+      <div class="card" style="padding: 10px 14px;">
         <div class="flex-between">
           <div class="flex-row">
-            <button type="button" class="btn btn-primary btn-sm" data-solo-new>🔄 新しい配牌</button>
-            <button type="button" class="btn btn-outline btn-sm" data-solo-undo ${this.discards.length === 0 ? 'disabled style="opacity:0.45;cursor:not-allowed;"' : ''}>↩️ 1手戻す</button>
-            <select id="solo-preset-select" class="text-input" style="width:auto;padding:5px 9px;font-size:12px;" title="牌効率の集中特訓モードを選べます">
-              <option value="random" ${this.dealPreset === 'random' ? 'selected' : ''}>🎲 ランダム配牌（標準）</option>
-              <option value="iishanten" ${this.dealPreset === 'iishanten' ? 'selected' : ''}>⚡ イーシャンテン集中特訓</option>
-              <option value="sixblock" ${this.dealPreset === 'sixblock' ? 'selected' : ''}>🧩 6ブロック整理特訓</option>
+            <button type="button" class="btn btn-primary btn-sm" data-solo-new>新しい配牌</button>
+            <button type="button" class="btn btn-outline btn-sm" data-solo-undo ${this.discards.length === 0 ? 'disabled' : ''}>1手戻す</button>
+            <select id="solo-preset-select" class="text-input" style="width:auto;padding:5px 8px;font-size:12.5px;">
+              <option value="random" ${this.dealPreset === 'random' ? 'selected' : ''}>標準配牌</option>
+              <option value="iishanten" ${this.dealPreset === 'iishanten' ? 'selected' : ''}>1シャンテン特訓</option>
+              <option value="sixblock" ${this.dealPreset === 'sixblock' ? 'selected' : ''}>6ブロック整理特訓</option>
             </select>
             <button type="button" class="btn btn-outline btn-sm ${this.guideMode ? 'is-active' : ''}" data-solo-toggle-guide>
-              ${this.guideMode ? '💡 ガイド: ON' : '🎯 実戦採点'}
+              ${this.guideMode ? 'ガイド: ON' : 'ガイド: OFF'}
             </button>
-            <button type="button" class="btn btn-outline btn-sm ${this.confirmTapMode ? 'is-active' : ''}" data-solo-toggle-confirm title="ONにすると1回目で牌を選択し、2回目のタップで打牌します（誤タップ防止）">
-              ${this.confirmTapMode ? '👆 2タップ確認: ON' : '👆 1タップ打牌'}
+            <button type="button" class="btn btn-outline btn-sm ${this.confirmTapMode ? 'is-active' : ''}" data-solo-toggle-confirm title="ONにすると2回タップで打牌します（誤タップ防止）">
+              ${this.confirmTapMode ? '2タップ確認: ON' : '1タップ打牌'}
             </button>
             <button type="button" class="btn btn-outline btn-sm" data-solo-toggle-dealer>
-              ${this.isDealer ? '👑 親' : '🙋 子'}
+              ${this.isDealer ? '親（東家）' : '子（南家）'}
             </button>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-open-custom-hand">
-              ✏️ 自由手牌
-            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-open-custom-hand">手牌入力</button>
           </div>
           <div class="flex-row">
-            <span class="pill pill--emerald">最善一致率: ${stats.bestRate}%</span>
-            <span class="pill">平均ロス: ${stats.avgLoss}枚</span>
+            <span class="pill pill--emerald">最善率 ${stats.bestRate}%</span>
+            <span class="pill">平均ロス ${stats.avgLoss}枚</span>
           </div>
         </div>
       </div>
@@ -669,7 +666,7 @@ export class SoloTrainer {
             <span class="pill pill--gold">${this.isDealer ? '東1局 東家' : '東1局 南家'} / ${isReview ? `${this.discards[this.reviewIndex].turn}巡目（振り返り中）` : `${this.turn} / ${MAX_TURNS}巡目`}</span>
             <span class="pill pill--emerald">${SHANTEN_TEXT(activeAnalysis.currentShanten)}</span>
             <span class="pill">${activeAnalysis.currentBlocks.blockCount}ブロック${activeAnalysis.currentBlocks.blockStatus === 'over' ? ' (過多)' : activeAnalysis.currentBlocks.blockStatus === 'ideal' ? ' (適正)' : ' (不足)'}</span>
-            ${this.isRiichi ? '<span class="pill" style="background:#e11d48;color:#fff;">🔴 リーチ中</span>' : ''}
+            ${this.isRiichi ? '<span class="pill" style="background:#b91c1c;border-color:#fca5a5;color:#fff;">リーチ中</span>' : ''}
           </div>
 
           <div class="dora-box">
@@ -695,19 +692,19 @@ export class SoloTrainer {
           <div class="flex-row mb-8" style="justify-content:center;">
             ${
               this.analysis.isAgari
-                ? '<button type="button" class="btn btn-gold" data-solo-tsumo style="font-size:15px;padding:10px 24px;">🎉 ツモ！アガリを宣言して点数計算</button>'
+                ? '<button type="button" class="btn btn-gold" data-solo-tsumo style="font-size:14px;padding:9px 22px;">ツモ和了</button>'
                 : ''
             }
             ${
               canRiichi && !this.analysis.isAgari
                 ? `<button type="button" class="btn ${this.riichiArmed ? 'btn-gold' : 'btn-danger'} btn-sm" data-solo-riichi>
-                    ${this.riichiArmed ? '🔴 リーチ宣言中（テンパイになる牌を選んで切る / クリックで取消）' : '🔴 リーチを宣言する（次にテンパイ打牌を選択）'}
+                    ${this.riichiArmed ? 'リーチ宣言中（テンパイ牌を選択 / クリックで取消）' : 'リーチ宣言'}
                   </button>`
                 : ''
             }
             ${
               this.isRiichi && !this.analysis.isAgari
-                ? '<button type="button" class="btn btn-primary btn-sm" data-solo-tsumogiri>⏭️ ツモ切り（リーチ中）</button>'
+                ? '<button type="button" class="btn btn-primary btn-sm" data-solo-tsumogiri>ツモ切り</button>'
                 : ''
             }
           </div>
@@ -725,7 +722,7 @@ export class SoloTrainer {
             .join('');
           return `
             <div class="waits-bar">
-              <strong style="font-size:11.5px;color:var(--gold);">🎯 ${wi.label}（計${wi.totalRemaining}枚）:</strong>
+              <strong style="font-size:12px;color:#fde68a;">${wi.label}（計${wi.totalRemaining}枚）</strong>
               <div class="flex-row" style="gap:5px;">${tilesHtml}</div>
             </div>
           `;
@@ -774,8 +771,8 @@ export class SoloTrainer {
       <!-- 牌効率・受け入れ詳細テーブル -->
       <div class="card">
         <div class="flex-between mb-8">
-          <h3 style="margin:0;font-size:14px;">📊 厳密牌効率データ（${isReview ? `${this.discards[this.reviewIndex].turn}巡目` : '現在の手牌'}の上位打牌候補）</h3>
-          <button type="button" class="btn btn-outline btn-xs" data-ask-coach-now>💬 この局面をAIコーチに解説してもらう</button>
+          <h3 style="margin:0;font-size:14px;">打牌候補の牌効率比較（${isReview ? `${this.discards[this.reviewIndex].turn}巡目` : '現在の手牌'}）</h3>
+          <button type="button" class="btn btn-outline btn-xs" data-ask-coach-now>この局面を解説</button>
         </div>
         ${
           showAnalysisTable

@@ -7,9 +7,9 @@ import { tileToShortLabel } from '../engine/tiles.js';
 import { renderTileButtonHtml, renderTileSvg } from './tileSvg.js';
 
 const SHANTEN_LABEL = (sh) => {
-  if (sh === -1) return '🎉 アガリ！';
-  if (sh === 0) return '🔥 テンパイ';
-  if (sh === 1) return '⚡ 1シャンテン';
+  if (sh === -1) return '和了';
+  if (sh === 0) return 'テンパイ';
+  if (sh === 1) return '1シャンテン';
   return `${sh}シャンテン`;
 };
 
@@ -139,7 +139,7 @@ export class Match4View {
           <div class="flex-row" style="gap:5px;">
             <span class="m4-wind-badge ${player.isDealer ? 'is-dealer' : ''}">${player.seatWindLabel}</span>
             <strong style="font-size:12px;">${player.name}</strong>
-            ${player.isRiichi ? '<span class="m4-riichi-pill">🔴リーチ</span>' : ''}
+            ${player.isRiichi ? '<span class="m4-riichi-pill">リーチ</span>' : ''}
           </div>
           <span class="m4-score">${this.game.scores[player.seat].toLocaleString()}</span>
         </div>
@@ -231,7 +231,7 @@ export class Match4View {
       const chiBtns = cl.chiOptions
         .map(
           (opt, i) =>
-            `<button type="button" class="btn btn-primary btn-sm" data-m4-claim="chi" data-chi-idx="${i}">📣 ${opt.label}</button>`
+            `<button type="button" class="btn btn-primary btn-sm" data-m4-claim="chi" data-chi-idx="${i}">${opt.label}</button>`
         )
         .join('');
       actionBarHtml = `
@@ -243,16 +243,16 @@ export class Match4View {
                 <strong>${g.players[cl.discarder].name} の打牌「${tileToShortLabel(cl.tile.id, cl.tile.isRed)}」</strong>
                 ${
                   this.guideMode
-                    ? `<div style="font-size:12px;color:#fef08a;">AIコーチ推奨：${cl.callAdvice.label}（${cl.callAdvice.reason}）</div>`
+                    ? `<div style="font-size:12px;color:var(--accent);font-weight:700;">推奨：${cl.callAdvice.label}（${cl.callAdvice.reason}）</div>`
                     : ''
                 }
               </div>
             </div>
             <div class="flex-row">
-              ${cl.canRon ? '<button type="button" class="btn btn-gold" data-m4-claim="ron">🔥 ロン！</button>' : ''}
-              ${cl.ponOption ? '<button type="button" class="btn btn-primary btn-sm" data-m4-claim="pon">📣 ポン</button>' : ''}
+              ${cl.canRon ? '<button type="button" class="btn btn-gold" data-m4-claim="ron">ロン</button>' : ''}
+              ${cl.ponOption ? '<button type="button" class="btn btn-primary btn-sm" data-m4-claim="pon">ポン</button>' : ''}
               ${chiBtns}
-              <button type="button" class="btn btn-outline btn-sm" data-m4-claim="pass">⏭️ スルー</button>
+              <button type="button" class="btn btn-outline btn-sm" data-m4-claim="pass">スルー</button>
             </div>
           </div>
         </div>
@@ -260,26 +260,26 @@ export class Match4View {
     } else if (isMyTurn) {
       const btns = [];
       if (g.playerCanTsumo) {
-        btns.push('<button type="button" class="btn btn-gold" data-m4-tsumo>🎉 ツモ和了！</button>');
+        btns.push('<button type="button" class="btn btn-gold" data-m4-tsumo>ツモ和了</button>');
       }
       if (!p.isRiichi && p.openMelds.length === 0 && g.scores[0] >= 1000 && g.playerAnalysis?.minShantenAfterDiscard === 0 && !g.playerCanTsumo) {
         btns.push(
           `<button type="button" class="btn ${g.riichiArmed ? 'btn-gold' : 'btn-danger'} btn-sm" data-m4-riichi>
-            ${g.riichiArmed ? '🔴 リーチ宣言中（テンパイ打牌を選択 / クリックで取消）' : '🔴 リーチを宣言する'}
+            ${g.riichiArmed ? 'リーチ宣言中（テンパイ牌を選択 / 取消）' : 'リーチ宣言'}
           </button>`
         );
       }
       if (p.isRiichi && !g.playerCanTsumo) {
-        btns.push('<button type="button" class="btn btn-primary btn-sm" data-m4-tsumogiri>⏭️ ツモ切り（リーチ中）</button>');
+        btns.push('<button type="button" class="btn btn-primary btn-sm" data-m4-tsumogiri>ツモ切り</button>');
       }
       if (btns.length > 0) {
         actionBarHtml = `
-          <div class="m4-claim-banner" style="border-color: var(--gold);">
+          <div class="m4-claim-banner">
             <div class="flex-between">
               <div class="flex-row">${btns.join('')}</div>
               ${
                 this.guideMode && g.playerRiichiAdvice
-                  ? `<span style="font-size:12px;color:#fef08a;">AI推奨：${g.playerRiichiAdvice.label}</span>`
+                  ? `<span style="font-size:12px;color:var(--accent);font-weight:700;">推奨：${g.playerRiichiAdvice.label}</span>`
                   : ''
               }
             </div>
@@ -312,11 +312,11 @@ export class Match4View {
       waits.length > 0
         ? `
           <div class="waits-bar">
-            <strong style="font-size:11.5px;color:var(--gold);">🎯 現在の待ち（計${waits.reduce((s, w) => s + w.remaining, 0)}枚）:</strong>
+            <strong style="font-size:12px;color:#fde68a;">待ち牌（計${waits.reduce((s, w) => s + w.remaining, 0)}枚）</strong>
             <div class="flex-row" style="gap:5px;">
               ${waits.map((w) => `<span class="wait-pill">${renderTileSvg(w.id, { size: 'xs' })}<span>残${w.remaining}</span></span>`).join('')}
             </div>
-            ${isFuriten ? '<span class="pill" style="background:#e11d48;color:#fff;font-size:11px;">⚠️ フリテン（ツモのみ可）</span>' : ''}
+            ${isFuriten ? '<span class="pill" style="background:#b91c1c;color:#fff;border-color:#fca5a5;font-size:11px;">フリテン（ツモのみ可）</span>' : ''}
           </div>
         `
         : '';
@@ -328,7 +328,7 @@ export class Match4View {
             <span class="m4-wind-badge ${p.isDealer ? 'is-dealer' : ''}">${p.seatWindLabel}</span>
             <strong>あなた</strong>
             <span class="m4-score">${g.scores[0].toLocaleString()}点</span>
-            ${p.isRiichi ? '<span class="m4-riichi-pill">🔴リーチ中</span>' : ''}
+            ${p.isRiichi ? '<span class="m4-riichi-pill">リーチ中</span>' : ''}
             ${g.playerAnalysis ? `<span class="pill pill--emerald">${SHANTEN_LABEL(g.playerAnalysis.currentShanten)}</span>` : ''}
           </div>
           <div class="muted-text" style="font-size:11.5px;">
@@ -371,17 +371,17 @@ export class Match4View {
         .map((s) => {
           const d = r.deltas[s];
           const sign = d > 0 ? `+${d.toLocaleString()}` : d < 0 ? d.toLocaleString() : '±0';
-          const color = d > 0 ? 'var(--emerald)' : d < 0 ? 'var(--rose)' : 'var(--text-muted)';
+          const color = d > 0 ? 'var(--accent)' : d < 0 ? 'var(--danger)' : 'var(--text-sub)';
           return `<div class="stat-box"><div style="font-size:11.5px;font-weight:700;">${g.players[s].name}</div><div class="stat-val" style="font-size:16px;">${g.scores[s].toLocaleString()}</div><div style="font-size:12px;font-weight:800;color:${color};">${sign}</div></div>`;
         })
         .join('');
 
       if (r.type === 'draw') {
         return `
-          <div class="card" style="border-color: var(--sky);">
+          <div class="card" style="border-color: var(--blue);">
             <div class="flex-between mb-8">
-              <h3 style="margin:0;">🏁 ${g.getRoundTitle()} 流局（ノーテン罰符精算）</h3>
-              <button type="button" class="btn btn-gold" data-m4-next-round>次の局へ進む →</button>
+              <h3 style="margin:0;">${g.getRoundTitle()} 流局（ノーテン罰符精算）</h3>
+              <button type="button" class="btn btn-primary" data-m4-next-round>次の局へ</button>
             </div>
             <p class="muted-text" style="margin:0 0 10px;">
               テンパイ者：${r.tenpaiSeats.length > 0 ? r.tenpaiSeats.map((s) => g.players[s].name).join('・') : '全員ノーテン'}
@@ -412,16 +412,16 @@ export class Match4View {
         .join('');
 
       return `
-        <div class="card" style="border-color: var(--gold); background: linear-gradient(135deg, rgba(245,185,66,0.14), rgba(22,32,38,0.95));">
+        <div class="card" style="border-color: var(--accent); background: var(--accent-soft);">
           <div class="flex-between mb-8">
-            <h3 style="margin:0;color:var(--gold);">
-              🎉 ${winner.name} ${r.type === 'tsumo' ? 'ツモ和了' : `${g.players[r.loserSeat].name}からロン和了`}！
+            <h3 style="margin:0;color:var(--accent);">
+              ${winner.name} ${r.type === 'tsumo' ? 'ツモ和了' : `${g.players[r.loserSeat].name}からロン和了`}
             </h3>
-            <button type="button" class="btn btn-gold" data-m4-next-round>次の局へ進む →</button>
+            <button type="button" class="btn btn-primary" data-m4-next-round>次の局へ</button>
           </div>
           <div class="yaku-tiles-strip">${handStrip}${meldsStrip}</div>
           <div class="flex-row mb-8">${yakuChips}</div>
-          <div style="font-size:20px;font-weight:900;margin-bottom:8px;">
+          <div style="font-size:19px;font-weight:900;margin-bottom:8px;">
             ${r.winEval.isYakuman ? r.winEval.points.limitName : `${r.winEval.han}翻 ${r.winEval.fu}符 ${r.winEval.points.limitName}`}
             — ${r.winEval.points.text}
             ${r.riichiBonus > 0 ? `（+供託${r.riichiBonus.toLocaleString()}）` : ''}
@@ -450,13 +450,13 @@ export class Match4View {
         .join('');
 
       return `
-        <div class="card" style="border-color: var(--gold);">
+        <div class="card" style="border-color: var(--accent);">
           <div class="flex-between mb-12">
-            <h2 style="margin:0;color:var(--gold);">🏆 東風戦 終局！お疲れさまでした！</h2>
-            <button type="button" class="btn btn-gold" data-m4-new-match>🔄 もう1試合打つ</button>
+            <h2 style="margin:0;color:var(--accent);">東風戦 終局</h2>
+            <button type="button" class="btn btn-primary" data-m4-new-match>もう1試合打つ</button>
           </div>
           <div class="stats-grid mb-12">${rankRows}</div>
-          <h4 style="margin:8px 0;">📊 今回のあなたのスタッツ（全${st.roundsPlayed}局）</h4>
+          <h4 style="margin:8px 0;">今回のスタッツ（全${st.roundsPlayed}局）</h4>
           <div class="stats-grid">
             <div class="stat-box"><div class="stat-val">${winRate}%</div><div class="stat-label">和了率（目安21〜24%）</div></div>
             <div class="stat-box"><div class="stat-val">${dealInRate}%</div><div class="stat-label">放銃率（目安11〜13%）</div></div>
@@ -482,20 +482,20 @@ export class Match4View {
       <div class="card" style="padding:10px 14px;">
         <div class="flex-between">
           <div class="flex-row">
-            <button type="button" class="btn btn-primary btn-sm" data-m4-new-match>🔄 新しい東風戦</button>
+            <button type="button" class="btn btn-primary btn-sm" data-m4-new-match>新しい東風戦</button>
             <button type="button" class="btn btn-outline btn-sm ${this.guideMode ? 'is-active' : ''}" data-m4-toggle-guide>
-              ${this.guideMode ? '🛡️ 押し引き・安全度: ON' : '🎯 実戦モード'}
+              ${this.guideMode ? '押し引き・安全度: ON' : 'ガイド: OFF'}
             </button>
             <button type="button" class="btn btn-outline btn-sm ${this.confirmTapMode ? 'is-active' : ''}" data-m4-toggle-confirm title="ONにすると2回タップで打牌します（誤タップ防止）">
-              ${this.confirmTapMode ? '👆 2タップ確認: ON' : '👆 1タップ打牌'}
+              ${this.confirmTapMode ? '2タップ確認: ON' : '1タップ打牌'}
             </button>
-            <select id="m4-speed-select" class="text-input" style="width:auto;padding:5px 9px;font-size:12px;">
+            <select id="m4-speed-select" class="text-input" style="width:auto;padding:5px 8px;font-size:12.5px;">
               <option value="fast" ${this.speed === 'fast' ? 'selected' : ''}>CPU速度: 速い</option>
               <option value="normal" ${this.speed === 'normal' ? 'selected' : ''}>CPU速度: 標準</option>
               <option value="slow" ${this.speed === 'slow' ? 'selected' : ''}>CPU速度: じっくり</option>
             </select>
           </div>
-          <button type="button" class="btn btn-outline btn-xs" data-m4-ask-coach>💬 今の局面をAIコーチに相談</button>
+          <button type="button" class="btn btn-outline btn-xs" data-m4-ask-coach>この局面を解説</button>
         </div>
       </div>
 

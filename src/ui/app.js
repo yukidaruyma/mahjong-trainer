@@ -65,7 +65,7 @@ class MahjongTrainerApp {
     this.renderQuickChips('solo');
     this.appendMessage(
       'ai',
-      'こんにちは！**雀理（JANRI）AI麻雀コーチ**です。\n追加料金なしでいつでも相談できます！\n\n一人麻雀・何切る・**4人対局（東風戦）**を打ちながら、「**なんでこれが良いの？**」「**押すべき？オリるべき？**」「**5mは危ない？**」など気軽に聞いてみてください。右上の「📋 Gemini相談用にコピー」を使えば、そのまま普段のGemini画面にも正確な計算結果つきで質問できます！'
+      '現在の手牌や直前の打牌について質問できます。\n例：「何で西がだめなの？」「3pと7sの違いは？」「5ブロックで見ると？」\n※右上の「局面コピー」から普段のGemini画面へそのまま貼り付けて相談することもできます。'
     );
   }
 
@@ -94,10 +94,10 @@ class MahjongTrainerApp {
     const badge = document.getElementById('coach-mode-badge');
     if (this.settings.apiKey) {
       badge.textContent = `Gemini API 連携中（${this.settings.model}）`;
-      badge.style.color = '#38bdf8';
+      badge.style.color = '#1d5fa7';
     } else {
-      badge.textContent = '無料内蔵コーチ（課金・API不要）';
-      badge.style.color = '#34d399';
+      badge.textContent = '内蔵解説モード（無料）';
+      badge.style.color = '#1b5e3c';
     }
   }
 
@@ -323,7 +323,7 @@ class MahjongTrainerApp {
 
   updateCoachContext(ctx) {
     this.coachState = ctx;
-    this.contextBarEl.textContent = `📍 連携中の局面：${ctx.label}`;
+    this.contextBarEl.textContent = `対象局面：${ctx.label}`;
     if (ctx.announce) {
       const autoText = explainAnalysis(ctx.analysis, ctx.chosenDiscardId, ctx.context);
       this.appendMessage('ai', `【局面解説：${ctx.label}】\n${autoText}`);
