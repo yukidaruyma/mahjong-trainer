@@ -73,12 +73,14 @@ class MahjongTrainerApp {
   loadSettings() {
     try {
       const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      const deprecated = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', '']);
+      const model = !raw.model || deprecated.has(raw.model) ? 'gemini-3.5-flash-lite' : raw.model;
       return {
         apiKey: raw.apiKey || '',
-        model: raw.model || 'gemini-2.5-flash',
+        model,
       };
     } catch {
-      return { apiKey: '', model: 'gemini-2.5-flash' };
+      return { apiKey: '', model: 'gemini-3.5-flash-lite' };
     }
   }
 

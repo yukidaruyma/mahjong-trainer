@@ -912,7 +912,7 @@ ${q}`;
  */
 export async function askGeminiApi({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   systemContext,
   history = [],
   userQuestion,
