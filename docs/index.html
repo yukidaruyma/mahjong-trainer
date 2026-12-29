@@ -37,6 +37,7 @@
     </nav>
 
     <div class="header-actions">
+      <button type="button" id="btn-toggle-fullscreen" class="btn btn-outline btn-sm">全画面</button>
       <button type="button" id="btn-open-mobile-guide" class="btn btn-outline btn-sm">スマホ接続</button>
       <button type="button" id="btn-open-settings" class="btn btn-outline btn-sm">設定</button>
     </div>
@@ -137,6 +138,9 @@
       </div>
     </div>
   </div>
+
+  <!-- 全画面モード時の解除ボタン（右上に控えめに表示） -->
+  <button type="button" id="btn-exit-fullscreen-float" class="fullscreen-exit-btn" hidden>全画面解除</button>
 
   <!-- スマホ・タブレット用：解説ドロワー開閉ボタン -->
   <button type="button" id="btn-mobile-coach-fab" class="mobile-coach-fab" aria-label="質問・解説を開く">

@@ -46,6 +46,7 @@ class MahjongTrainerApp {
     this.initTabs();
     this.initModals();
     this.initMobileDrawer();
+    this.initFullscreen();
     this.registerServiceWorker();
 
     // 各タブ初期化
@@ -313,6 +314,66 @@ class MahjongTrainerApp {
         });
       }
     }
+  }
+
+  initFullscreen() {
+    const toggleBtn = document.getElementById('btn-toggle-fullscreen');
+    const exitFloatBtn = document.getElementById('btn-exit-fullscreen-float');
+
+    const getNativeFsEl = () =>
+      document.fullscreenElement || document.webkitFullscreenElement || null;
+
+    const syncUi = () => {
+      const isFs = Boolean(getNativeFsEl()) || document.body.classList.contains('is-fullscreen-mode');
+      toggleBtn.textContent = isFs ? '全画面解除' : '全画面';
+      toggleBtn.classList.toggle('is-active', isFs);
+      exitFloatBtn.hidden = !isFs;
+    };
+
+    const enterFullscreen = async () => {
+      document.body.classList.add('is-fullscreen-mode');
+      const root = document.documentElement;
+      const req = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (req) {
+        try {
+          await req.call(root);
+        } catch {
+          // Fullscreen API が制限される端末（iOS Safari等）はアプリ内拡大モードで継続
+        }
+      }
+      syncUi();
+    };
+
+    const exitFullscreen = async () => {
+      document.body.classList.remove('is-fullscreen-mode');
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (getNativeFsEl() && exit) {
+        try {
+          await exit.call(document);
+        } catch {
+          // ignore
+        }
+      }
+      syncUi();
+    };
+
+    toggleBtn.addEventListener('click', () => {
+      const isFs = Boolean(getNativeFsEl()) || document.body.classList.contains('is-fullscreen-mode');
+      if (isFs) exitFullscreen();
+      else enterFullscreen();
+    });
+
+    exitFloatBtn.addEventListener('click', exitFullscreen);
+
+    // ESCキー等でブラウザ側から全画面が解除されたときにUIを同期
+    const onFsChange = () => {
+      if (!getNativeFsEl()) {
+        document.body.classList.remove('is-fullscreen-mode');
+      }
+      syncUi();
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
   }
 
   registerServiceWorker() {
