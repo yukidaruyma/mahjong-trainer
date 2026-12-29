@@ -290,7 +290,7 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
   const highValue = doraCount >= 2 || isDealer || (doraCount >= 1 && best.yakuPotential.length >= 2);
 
   let stance = 'BETAORI';
-  let stanceLabel = '🛡️ ベタオリ推奨';
+  let stanceLabel = 'ベタオリ推奨';
   let summary = '';
   let recommendedDiscard = safest ? safest.id : best.discard;
 
@@ -298,12 +298,12 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     // 副露警戒のみ（リーチなし）
     if (sh <= 1) {
       stance = 'PUSH';
-      stanceLabel = '⚔️ 押し有利（対仕掛け）';
+      stanceLabel = '押し有利（対仕掛け）';
       summary = '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制リーチを目指しましょう。';
       recommendedDiscard = best.discard;
     } else {
       stance = 'MAWASHI';
-      stanceLabel = '⚖️ バランス進行';
+      stanceLabel = 'バランス進行';
       summary = '相手が仕掛けを進めています。こちらはまだ2シャンテン以上のため、受け入れを保ちつつ安全度の高い牌から切る意識が大切です。';
       recommendedDiscard = best.discard;
     }
@@ -311,19 +311,19 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     // 自分がテンパイ！
     if (isGoodWait || highValue || bestSafety.score >= 70) {
       stance = 'PUSH';
-      stanceLabel = '⚔️ 押し推奨（テンパイ勝負）';
+      stanceLabel = '押し推奨（テンパイ勝負）';
       summary = isGoodWait
         ? `こちらは良形テンパイ（残り${best.ukeireCount}枚）！現代麻雀の期待値では、良形テンパイなら相手リーチに対しても押し有利です。`
         : `高打点（または親番・安全牌切り）のテンパイのため、期待値的に押して勝負する価値が高い局面です。`;
       recommendedDiscard = best.discard;
     } else if (hasDealerRiichi && doraCount === 0 && bestSafety.score < 35) {
       stance = 'BETAORI';
-      stanceLabel = '🛡️ ベタオリ推奨（親リーチ対愚形安手）';
+      stanceLabel = 'ベタオリ推奨（親リーチ対愚形安手）';
       summary = `親リーチに対してこちらは愚形・安手テンパイで無筋の危険牌を切る必要があります。ここは安全牌（${tileToShortLabel(safest.id)}：${safest.label}）でオリるのが無難です。`;
       recommendedDiscard = safest.id;
     } else {
       stance = 'MAWASHI';
-      stanceLabel = '⚖️ 押し引き境界（テンパイ）';
+      stanceLabel = '押し引き境界（テンパイ）';
       summary = `愚形テンパイ対リーチの微妙な境界です。押すなら ${tileToShortLabel(best.discard)}切り、安全に引くなら ${tileToShortLabel(safest.id)}（${safest.label}）です。`;
       recommendedDiscard = bestSafety.score >= 45 ? best.discard : safest.id;
     }
@@ -331,25 +331,25 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     // イーシャンテン
     if (bestSafety.score >= 70) {
       stance = 'MAWASHI';
-      stanceLabel = '⚖️ 安全に押し（好形1シャンテン）';
-      summary = `最善の ${tileToShortLabel(best.discard)} は安全度が高め（${bestSafety.label}）なので、リスクを抑えながらテンパイを目指せます！`;
+      stanceLabel = '安全に押し（好形1シャンテン）';
+      summary = `最善の ${tileToShortLabel(best.discard)} は安全度が高め（${bestSafety.label}）なので、リスクを抑えながらテンパイを目指せます。`;
       recommendedDiscard = best.discard;
     } else if (highValue && isGoodWait && turn <= 12 && riichiThreats.length === 1) {
       stance = 'MAWASHI';
-      stanceLabel = '⚖️ 回し打ち・勝負検討';
+      stanceLabel = '回し打ち・勝負検討';
       summary = `こちらは高打点の良形イーシャンテン。完全無筋で勝負する手もありますが、安全牌（${tileToShortLabel(safest.id)}：${safest.label}）で形を崩さず回せるか確認しましょう。`;
       recommendedDiscard = bestSafety.score >= 35 ? best.discard : safest.id;
     } else {
       stance = 'BETAORI';
-      stanceLabel = '🛡️ ベタオリ推奨（1シャンテン対リーチ）';
-      summary = `相手のリーチに対し、イーシャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を切るのは期待値マイナスになりやすいです。最も安全な **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう！`;
+      stanceLabel = 'ベタオリ推奨（1シャンテン対リーチ）';
+      summary = `相手のリーチに対し、イーシャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を切るのは期待値マイナスになりやすいです。最も安全な **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう。`;
       recommendedDiscard = safest.id;
     }
   } else {
     // 2シャンテン以下 → ほぼ100%ベタオリ！
     stance = 'BETAORI';
-    stanceLabel = '🛡️ 完全ベタオリ推奨';
-    summary = `相手がリーチしているのにこちらはまだ${sh}シャンテン。ここから無筋を押すのは大幅なマイナスです。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう！`;
+    stanceLabel = '完全ベタオリ推奨';
+    summary = `相手がリーチしているのにこちらはまだ${sh}シャンテンです。無筋を押すのは大幅なマイナスになるため、最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう。`;
     recommendedDiscard = safest.id;
   }
 

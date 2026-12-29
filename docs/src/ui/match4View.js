@@ -299,7 +299,7 @@ export class Match4View {
             <div>
               <strong>${pf.stanceLabel}</strong> — ${pf.summary.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}
             </div>
-            <button type="button" class="btn btn-outline btn-xs" data-m4-ask-coach>💬 AIコーチに詳しく聞く</button>
+            <button type="button" class="btn btn-outline btn-xs" data-m4-ask-coach>解説を開く</button>
           </div>
         </div>
       `;

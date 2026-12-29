@@ -223,4 +223,23 @@ test('coach: 「何で西がだめなの？」・2牌比較・直前打牌の自
   // 4. 「もっと簡単に教えて」
   const ans4 = answerLocalQuestion('もっと簡単に教えて', prevAna, null, { handTiles: prevHand.tiles });
   assert.ok(ans4.includes('シンプル'), `簡単要約を返すべき: ${ans4}`);
+
+  // 5. 用語質問（「筋とは？」「壁ってなに？」）→ 押し引き判定ではなく用語解説を返すこと！
+  const ansSuji = answerLocalQuestion('筋とは？', prevAna, null, {
+    handTiles: prevHand.tiles,
+    match4: {
+      threats: [{ name: '上家CPU', isRiichi: true, openMelds: [] }],
+      safetyMap: new Map([[5, { label: '両筋', score: 72 }], [11, { label: '筋3･7', score: 64 }]]),
+      pushFold: { stance: 'BETAORI', stanceLabel: '完全ベタオリ推奨', summary: 'dummy', recommendedDiscard: 0, safestDiscards: [] },
+    },
+  });
+  assert.ok(ansSuji.includes('1-4-7') && ansSuji.includes('両面待ち'), `筋の解説を返すべき: ${ansSuji}`);
+  assert.ok(ansSuji.includes('6萬') && ansSuji.includes('3筒'), `今の手牌の筋牌も具体例として提示すべき: ${ansSuji}`);
+
+  const ansWall = answerLocalQuestion('壁ってなに？', prevAna, null, { handTiles: prevHand.tiles });
+  assert.ok(ansWall.includes('ノーチャンス') && ansWall.includes('4枚'), `壁の解説を返すべき: ${ansWall}`);
+
+  // 6. 未知の自由質問に対して無関係な局面解説を返さず、誠実に案内すること
+  const ansUnknown = answerLocalQuestion('今日の晩御飯どうしよう', prevAna, null, { handTiles: prevHand.tiles });
+  assert.ok(ansUnknown.includes('内蔵解説モード'), `理解できない旨を誠実に案内すべき: ${ansUnknown}`);
 });
