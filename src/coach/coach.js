@@ -581,6 +581,121 @@ const MAHJONG_GLOSSARY = [
     title: '牌効率と期待値',
     body: '**牌効率** は「最も速く、かつ良い形でテンパイ・アガリに近づける技術」、**期待値** は「長期的に最も点数・順位が得になる選択を選ぶ考え方」です。1局の結果論に惑わされず、期待値の高い選択を積み上げることが麻雀の強さの本質です。',
   },
+  {
+    keys: ['門前', 'めんぜん', 'メンゼン'],
+    title: '門前（メンゼン）',
+    body: '他家から **一度も鳴かずに（チー・ポン・明槓をせずに）** 自分のツモだけで手牌を進めている状態のことです。\n\n【門前のメリット】\n・**立直（リーチ）** や **平和（ピンフ）**、**門前清自摸和（ツモ）**、**一盃口**、**七対子** など強力な門前限定役が使える\n・手牌が13枚フルで残るため、相手のリーチに対して**ベタオリ（守備）しやすい**\n・暗槓（アンカン）だけは門前が維持されます。',
+  },
+  {
+    keys: ['副露', 'ふーろ', 'フーロ', '鳴き', 'なき', '仕掛け', 'しかけ'],
+    title: '副露（フーロ）／鳴き・仕掛け',
+    body: '他家が捨てた牌をもらって面子（チー・ポン・明槓）を公開することです。\nアガリまでのスピードが劇的に上がる一方、**リーチや平和などの門前役が使えなくなり、手牌が短くなって守備力が下がる**デメリットがあります。「役牌ポン」「ドラが多い喰いタン」「ホンイツ」など、メリットが上回るときに仕掛けるのがセオリーです。',
+  },
+  {
+    keys: ['チー', 'ちー'],
+    title: 'チー（吃）',
+    body: '**上家（左隣の相手）** が捨てた数牌をもらって、順子（連番3枚）を完成させる鳴きです。ポンやロンがある場合はそちらが優先されます。',
+  },
+  {
+    keys: ['ポン', 'ぽん'],
+    title: 'ポン（碰）',
+    body: '同じ牌を2枚（対子）持っているときに、**誰が捨てた牌でも** もらって刻子（3枚組）を完成させる鳴きです。特に役牌（白・發・中・自風・場風）のポンは、役が確定しつつスピードが上がる強力な仕掛けです。',
+  },
+  {
+    keys: ['カン', 'かん', '槓', '暗槓', '明槓', '加槓'],
+    title: 'カン（槓）',
+    body: '同じ牌を4枚揃えて宣言する行為です（暗槓・大明槓・加槓の3種類）。嶺上牌を1枚ツモれて**新ドラ（槓ドラ）が1枚増える**一方、相手にもドラが増えるリスクがあるため、基本は「自分がテンパイ・高打点のとき」に使うのがセオリーです。',
+  },
+  {
+    keys: ['立直', 'リーチ', 'りーち'],
+    title: '立直（リーチ）',
+    body: '門前（鳴きなし）でテンパイしたときに1,000点棒を供託して宣言する1翻役です。一発・裏ドラのボーナスがあり、さらに他家にプレッシャーをかけてオリさせられるため、現代麻雀において**最強の攻撃手段**とされています。宣言後はツモ切りのみになります。',
+  },
+  {
+    keys: ['ツモ', 'つも', '自摸'],
+    title: 'ツモ（自摸）／門前清自摸和',
+    body: '山から自分で牌を引くこと、または自分でアガリ牌を引いてアガること（ツモ和了）です。門前でツモ和了すると **「門前清自摸和（1翻）」** が自動的に付き、点数は他家3人全員で分担して支払います。',
+  },
+  {
+    keys: ['ロン', 'ろん', '栄和'],
+    title: 'ロン（栄和）',
+    body: '他家が捨てた牌でアガることです。放銃（ロンされた）した相手1人が点数を全額支払います。※フリテン中はロンできません。',
+  },
+  {
+    keys: ['放銃', 'ほうじゅう', '振り込み', 'ふりこみ'],
+    title: '放銃（ほうじゅう）／振り込み',
+    body: '自分が捨てた牌で相手にロンされてしまうことです。ネット麻雀の強者は **放銃率を 11%〜13%台** に抑えることでラスを回避しています。',
+  },
+  {
+    keys: ['テンパイ', 'てんぱい', '聴牌'],
+    title: 'テンパイ（聴牌）',
+    body: 'あと1枚アガリ牌が来れば和了（アガリ）になる状態（0シャンテン）のことです。流局したときにテンパイしていれば、ノーテンの人から罰符（計3,000点）をもらえます。',
+  },
+  {
+    keys: ['ノーテン', 'のーてん', '不聴'],
+    title: 'ノーテン（不聴）',
+    body: 'テンパイしていない状態のことです。流局時にノーテンだと、テンパイしている人へ合計3,000点のノーテン罰符を支払います。',
+  },
+  {
+    keys: ['流局', 'りゅうきょく'],
+    title: '流局（りゅうきょく）',
+    body: '誰もアガれずに山の牌（王牌14枚を除く）をすべて引ききって局が終わることです。テンパイ者とノーテン者の間で計3,000点の点棒移動があり、親がテンパイしていれば連荘になります。',
+  },
+  {
+    keys: ['連荘', 'れんちゃん', 'レンチャン', '本場', 'ほんば'],
+    title: '連荘（レンチャン）と本場',
+    body: '親がアガるか、流局時に親がテンパイしていると、親が交代せずにもう1回同じ局を続けます（連荘）。連荘や流局のたびに **本場** が1ずつ増え、アガリ時に **1本場につき＋300点**（ツモは1人100点ずつ）が上乗せされます。',
+  },
+  {
+    keys: ['順子', 'しゅんつ', 'シュンツ'],
+    title: '順子（シュンツ）',
+    body: '同じ種類で数字が3つ連続した面子（例：4・5・6萬）のことです。字牌では作れません。',
+  },
+  {
+    keys: ['暗刻', 'あんこ', 'アンコ', '明刻', 'みんこ', '刻子', 'こーつ', 'コーツ'],
+    title: '刻子（コーツ：暗刻・明刻）',
+    body: '同じ牌を3枚揃えた面子（例：白・白・白）のことです。\n・**暗刻（アンコ）**：ポンせずに自力で3枚揃えた刻子（符が明刻の2倍！）\n・**明刻（ミンコ）**：ポンして作った刻子',
+  },
+  {
+    keys: ['対子', 'といつ', 'トイツ', '雀頭', 'じゃんとう', 'アタマ'],
+    title: '対子（トイツ）と雀頭（ジャントウ）',
+    body: '同じ牌2枚の組を **対子（トイツ）** と呼びます。アガリ形（4面子＋1雀頭）のうち、最後の2枚組の役割になる対子を **雀頭（アタマ）** と呼びます。',
+  },
+  {
+    keys: ['面子', 'めんつ', 'メンツ'],
+    title: '面子（メンツ）',
+    body: '3枚1組で完成した塊のことで、順子（連番3枚）と刻子（同じ牌3枚）の2種類があります。通常の麻雀では「4面子＋1雀頭」でアガリになります。',
+  },
+  {
+    keys: ['么九牌', 'やおちゅう', 'ヤオチュウ', '中張牌', 'ちゅんちゃん', 'チュンチャン', '端牌'],
+    title: '么九牌（ヤオチュウハイ）と中張牌（チュンチャンパイ）',
+    body: '・**么九牌（1・9・字牌）**：1・9の端の数牌と、東南西北白發中の計13種類。タンヤオでは使えません。\n・**中張牌（2〜8の数牌）**：真ん中寄りの数牌。順子を作りやすくタンヤオの材料になります。',
+  },
+  {
+    keys: ['平和', 'ぴんふ', 'ピンフ'],
+    title: '平和（ピンフ・1翻・門前限定）',
+    body: '「①門前」「②4面子がすべて順子」「③雀頭が役牌以外」「④最後が両面待ち」の4条件を満たす1翻役です。牌効率どおりに手を進めると最も自然に狙える王道役で、平和ツモは20符固定になります。',
+  },
+  {
+    keys: ['タンヤオ', 'たんやお', '断么九'],
+    title: '断么九（タンヤオ・1翻・鳴きOK）',
+    body: '1・9・字牌を一切使わず、**2〜8の数牌だけ** でアガる1翻役です。鳴いても成立（喰いタンあり）するため、実戦で最も出現頻度が高い超重要役です。',
+  },
+  {
+    keys: ['七対子', 'ちーといつ', 'チートイツ', 'チートイ'],
+    title: '七対子（チートイツ・2翻・門前限定）',
+    body: '異なる7種類の対子（2枚組×7）を揃える特殊役です。必ず25符固定（子ロン：2翻1,600／3翻3,200／4翻6,400）になります。※同じ牌4枚を2対子として使うことはできません。',
+  },
+  {
+    keys: ['混一色', 'ほんいつ', 'ホンイツ', '清一色', 'ちんいつ', 'チンイツ'],
+    title: '混一色（ホンイツ）と清一色（チンイツ）',
+    body: '・**混一色**：数牌1種類＋字牌だけで揃える（門前3翻／鳴き2翻）。役牌と合わせて鳴いても満貫を狙いやすい超強力な高打点役です。\n・**清一色**：数牌1種類だけで14枚すべて揃える（門前6翻／鳴き5翻）。',
+  },
+  {
+    keys: ['オーラス', 'おーらす'],
+    title: 'オーラス（All Last）',
+    body: 'その試合の最終局（東風戦なら東4局、半荘戦なら南4局）のことです。トップとの点差やラス回避の条件を計算して、リーチや鳴き・オリの判断を普段よりシビアに調整します。',
+  },
 ];
 
 /**
@@ -937,7 +1052,7 @@ ${q}`;
 }
 
 /**
- * Google AI Studio の無料 Gemini API（マルチターン会話対応）
+ * Google AI Studio の無料 Gemini API（マルチターン会話・混雑時自動リトライ＆別モデル切替対応）
  */
 export async function askGeminiApi({
   apiKey,
@@ -949,10 +1064,6 @@ export async function askGeminiApi({
   if (!apiKey || !apiKey.trim()) {
     throw new Error('APIキーが設定されていません');
   }
-
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
   const systemInstruction = {
     parts: [
@@ -973,34 +1084,62 @@ ${systemContext}`,
   }));
   contents.push({ role: 'user', parts: [{ text: userQuestion }] });
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction,
-      contents,
-      generationConfig: {
-        temperature: 0.6,
-        maxOutputTokens: 900,
-      },
-    }),
+  const bodyJson = JSON.stringify({
+    systemInstruction,
+    contents,
+    generationConfig: {
+      temperature: 0.6,
+      maxOutputTokens: 900,
+    },
   });
 
-  if (!res.ok) {
-    let errDetail = `HTTP ${res.status}`;
-    try {
-      const data = await res.json();
-      if (data?.error?.message) errDetail = data.error.message;
-    } catch {
-      // ignore
+  // 選択モデルを最優先し、503/高負荷時は自動リトライ＆代替無料モデルへフォールバック
+  const fallbackPool = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
+  const tryModels = [model, ...fallbackPool.filter((m) => m !== model)];
+  let lastError = null;
+
+  for (let mIdx = 0; mIdx < tryModels.length; mIdx++) {
+    const curModel = tryModels[mIdx];
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      curModel
+    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+    // 先頭モデルのみ一時混雑時に1回リトライ
+    const maxAttempts = mIdx === 0 ? 2 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, 850));
+      }
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyJson,
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n');
+        if (text) return text;
+        lastError = new Error('Geminiからの応答が空でした');
+        continue;
+      }
+
+      let errDetail = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        if (data?.error?.message) errDetail = data.error.message;
+      } catch {
+        // ignore
+      }
+      lastError = new Error(`Gemini APIエラー: ${errDetail}`);
+
+      // APIキー不正(400/401/403)はリトライや別モデルでも直らないので即終了
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        throw lastError;
+      }
+      // 503(混雑)・429(上限)・404(モデル不在)は次のリトライまたは代替モデルを試す
     }
-    throw new Error(`Gemini APIエラー: ${errDetail}`);
   }
 
-  const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n');
-  if (!text) {
-    throw new Error('Geminiからの応答が空でした');
-  }
-  return text;
+  throw lastError || new Error('Gemini APIへの接続に失敗しました');
 }

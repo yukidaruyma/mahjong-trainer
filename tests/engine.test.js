@@ -245,6 +245,9 @@ test('coach: 「何で西がだめなの？」・2牌比較・直前打牌の自
   const ansWall = answerLocalQuestion('壁ってなに？', prevAna, null, { handTiles: prevHand.tiles });
   assert.ok(ansWall.includes('ノーチャンス') && ansWall.includes('4枚'), `壁の解説を返すべき: ${ansWall}`);
 
+  const ansMenzen = answerLocalQuestion('門前とは？', prevAna, null, { handTiles: prevHand.tiles });
+  assert.ok(ansMenzen.includes('門前') && ansMenzen.includes('鳴かずに'), `門前の解説を返すべき: ${ansMenzen}`);
+
   // 6. 未知の自由質問に対して無関係な局面解説を返さず、誠実に案内すること
   const ansUnknown = answerLocalQuestion('今日の晩御飯どうしよう', prevAna, null, { handTiles: prevHand.tiles });
   assert.ok(ansUnknown.includes('内蔵解説モード'), `理解できない旨を誠実に案内すべき: ${ansUnknown}`);
