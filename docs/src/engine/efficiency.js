@@ -14,6 +14,7 @@ import {
   tileToShortLabel,
 } from './tiles.js';
 import { calculateShanten } from './shanten.js';
+import { evaluateWinningHand } from './scoring.js';
 
 /**
  * 13枚の手牌に対する有効牌と残り枚数を厳密計算
@@ -227,6 +228,7 @@ export function evaluateYakuPotential(counts13, options = {}) {
     roundWind = 27,
     fixedMelds = 0,
     openMelds = [],
+    shanten = null,
   } = options;
   const actualFixedMelds = Math.max(fixedMelds, openMelds.length);
   const isMenzen = actualFixedMelds === 0;
@@ -302,15 +304,26 @@ export function evaluateYakuPotential(counts13, options = {}) {
     }
   }
 
-  // 平和（ピンフ）適性：門前限定！
-  if (isMenzen) {
+  // 平和（ピンフ）適性：門前限定・字牌だらけの手を除外（0シャンテンは孤立字牌0枚、1シャンテンは最大1枚まで）
+  if (isMenzen && (shanten === null || shanten <= 1)) {
     const blocks = analyzeBlocks(counts13, 0);
     const koutsuCount = blocks.melds.filter((m) => m.type === 'koutsu').length;
     const hasYakuhaiPair = blocks.pairs.some((p) => {
       const id = p.tiles[0];
       return isDragon(id) || id === seatWind || id === roundWind;
     });
-    if (koutsuCount === 0 && !hasYakuhaiPair && blocks.badTaatsuCount === 0 && blocks.ryanmenCount >= 1) {
+    const isolatedHonorCount = blocks.isolated.filter((id) => isHonor(id)).length;
+    let totalHonorCount = 0;
+    for (let i = 27; i < 34; i++) totalHonorCount += counts13[i];
+    const maxIsoHonors = shanten === 0 ? 0 : 1;
+    if (
+      koutsuCount === 0 &&
+      !hasYakuhaiPair &&
+      isolatedHonorCount <= maxIsoHonors &&
+      totalHonorCount <= 2 &&
+      blocks.badTaatsuCount === 0 &&
+      blocks.ryanmenCount >= 1
+    ) {
       potential.push('平和(ピンフ)');
       bonusScore += 1.1;
     }
@@ -326,13 +339,22 @@ export function evaluateYakuPotential(counts13, options = {}) {
     }
   }
 
-  // ホンイツ・チンイツ適性（副露含む全牌で1スート＋字牌が10〜11枚以上）
+  // ホンイツ・チンイツ適性（副露に他スートや字牌がある場合は成立不可なので除外！）
+  const openSuitFlags = [false, false, false, false];
+  for (const m of openMelds) {
+    for (const t of m.tiles || []) {
+      const id = typeof t === 'number' ? t : t.id;
+      if (id >= 0 && id < 34) openSuitFlags[getSuit(id)] = true;
+    }
+  }
   const suitCounts = [0, 0, 0, 0];
   for (let i = 0; i < 34; i++) {
     suitCounts[getSuit(i)] += allCounts[i];
   }
   for (let s = 0; s < 3; s++) {
-    if (suitCounts[s] >= 10 && suitCounts[3] === 0) {
+    const openHasOtherNumSuit = [0, 1, 2].some((os) => os !== s && openSuitFlags[os]);
+    if (openHasOtherNumSuit) continue;
+    if (suitCounts[s] >= 10 && suitCounts[3] === 0 && !openSuitFlags[3]) {
       potential.push('清一色狙い');
       bonusScore += 2.0;
     } else if (suitCounts[s] + suitCounts[3] >= 11 && suitCounts[s] >= 7) {
@@ -341,8 +363,21 @@ export function evaluateYakuPotential(counts13, options = {}) {
     }
   }
 
-  // 一気通貫の種（副露含む同一スートで7種以上）
+  // 一気通貫の種（副露で123/456/789以外の面子が2つ以上確定していたら成立不可！）
   for (let s = 0; s < 3; s++) {
+    let nonIttsuOpenMelds = 0;
+    for (const m of openMelds) {
+      const ids = (m.tiles || []).map((t) => (typeof t === 'number' ? t : t.id)).sort((a, b) => a - b);
+      const isShuntsu = (m.type === 'chi' || m.type === 'shuntsu') && ids.length === 3;
+      const isIttsuMeld =
+        isShuntsu &&
+        getSuit(ids[0]) === s &&
+        ((ids[0] % 9 === 0 && ids[1] % 9 === 1 && ids[2] % 9 === 2) ||
+          (ids[0] % 9 === 3 && ids[1] % 9 === 4 && ids[2] % 9 === 5) ||
+          (ids[0] % 9 === 6 && ids[1] % 9 === 7 && ids[2] % 9 === 8));
+      if (!isIttsuMeld) nonIttsuOpenMelds++;
+    }
+    if (nonIttsuOpenMelds > 1) continue;
     let uniq = 0;
     for (let n = 0; n < 9; n++) {
       if (allCounts[s * 9 + n] > 0) uniq++;
@@ -502,7 +537,38 @@ export function analyzeHand14(counts14, options = {}) {
       roundWind,
       fixedMelds: actualFixedMelds,
       openMelds,
+      shanten: ukeire.shanten,
     });
+
+    // 副露済みテンパイ時に「どの待ち牌でも役なし（アガれない）」かどうかを厳密判定
+    let isOpenNoYaku = false;
+    if (actualFixedMelds > 0 && ukeire.shanten === 0 && openMelds.length > 0 && ukeire.ukeireTiles.length > 0) {
+      const simpleOpen = openMelds.map((m) => ({
+        type: m.type === 'pon' || m.type === 'koutsu' ? 'koutsu' : 'shuntsu',
+        tiles: (m.tiles || []).map((t) => (typeof t === 'number' ? t : t.id)),
+      }));
+      const activeWaits = ukeire.ukeireTiles.filter((u) => u.remaining > 0);
+      const checkWaits = activeWaits.length > 0 ? activeWaits : ukeire.ukeireTiles;
+      let anyWaitHasYaku = false;
+      for (const w of checkWaits) {
+        counts14[w.id]++;
+        const ev = evaluateWinningHand(counts14, {
+          openMelds: simpleOpen,
+          winTile: w.id,
+          isTsumo: false,
+          isMenzen: false,
+          isRiichi: false,
+          seatWind,
+          roundWind,
+        });
+        counts14[w.id]--;
+        if (ev.isValid) {
+          anyWaitHasYaku = true;
+          break;
+        }
+      }
+      isOpenNoYaku = !anyWaitHasYaku;
+    }
 
     const lookahead = computeLookahead
       ? evaluateLookahead(counts14, ukeire.ukeireTiles, totalVisible, ukeire.shanten, actualFixedMelds)
@@ -528,6 +594,7 @@ export function analyzeHand14(counts14, options = {}) {
       doraCountAfter: yaku.doraCount,
       yakuBonus: yaku.bonusScore,
       isDoraDiscard,
+      isOpenNoYaku,
       discardedStrength,
     });
   }
@@ -545,6 +612,7 @@ export function analyzeHand14(counts14, options = {}) {
     const goodWaitScore = c.goodWaitRate !== null ? c.goodWaitRate * 18 : 0;
     const lookaheadScore = c.avgNextUkeire !== null ? c.avgNextUkeire * 0.45 : 0;
     const doraPenalty = c.isDoraDiscard ? -14 : 0;
+    const openNoYakuPenalty = c.isOpenNoYaku ? -350 : 0;
     const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
     // 同じ受け入れ枚数なら弱い牌（孤立牌スコアが低い牌）を切る方が得
     const tieBreak = -c.discardedStrength * 0.35;
@@ -556,6 +624,7 @@ export function analyzeHand14(counts14, options = {}) {
       lookaheadScore +
       c.yakuBonus * 3.5 +
       doraPenalty +
+      openNoYakuPenalty +
       blockBonus +
       tieBreak;
 

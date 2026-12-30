@@ -310,8 +310,21 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
       recommendedDiscard = best.discard;
     }
   } else if (sh === 0) {
-    // 自分がテンパイ！
-    if (isGoodWait || highValue || bestSafety.score >= 70) {
+    // 自分がテンパイ！（ただし空テン・副露役なしテンパイで危険牌を押すのは損！）
+    if (best.ukeireCount === 0 || best.isOpenNoYaku) {
+      const reasonTag = best.ukeireCount === 0 ? '空テン（残り待ち0枚）' : '役なしテンパイ';
+      if (bestSafety.score >= 70) {
+        stance = 'MAWASHI';
+        stanceLabel = `安全にテンパイ維持（${reasonTag}）`;
+        summary = `${reasonTag}ですが、${tileToShortLabel(best.discard)}は安全度が高め（${bestSafety.label}）なので、リスクを抑えつつテンパイ維持・待ち変えを狙えます。`;
+        recommendedDiscard = best.discard;
+      } else {
+        stance = 'BETAORI';
+        stanceLabel = `ベタオリ推奨（${reasonTag}対リーチ）`;
+        summary = `相手リーチに対してこちらは${reasonTag}のため、危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押す見返りがありません。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう。`;
+        recommendedDiscard = safest.id;
+      }
+    } else if (isGoodWait || highValue || bestSafety.score >= 70) {
       stance = 'PUSH';
       stanceLabel = '押し推奨（テンパイ勝負）';
       summary = isGoodWait
@@ -484,12 +497,18 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     return (m.type === 'pon' || m.type === 'koutsu') && isYakuhaiTile(firstId);
   });
 
-  // 喰いタン可能性
-  const allTanyaoPossible =
+  // 喰いタン可能性（鳴き面子＋既存副露がすべて中張牌であり、かつ残りの門前手牌も現実的にタンヤオへ移行可能であること）
+  let closedYaochuAfter = 0;
+  for (let i = 0; i < 34; i++) {
+    if (afterCounts[i] > 0 && isTerminalOrHonor(i)) closedYaochuAfter += afterCounts[i];
+  }
+  const meldsAllSimple =
     callOption.meldTiles.every((t) => isSimple(t)) &&
     openMelds.every((m) =>
       m.tiles.every((t) => isSimple(typeof t === 'number' ? t : t.id))
     );
+  const allTanyaoPossible =
+    meldsAllSimple && (minShAfter === 0 ? closedYaochuAfter <= 1 : closedYaochuAfter <= 2);
 
   // ドラ枚数
   let doraTotal = 0;

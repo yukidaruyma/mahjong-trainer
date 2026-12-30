@@ -134,10 +134,13 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
   const m4 = context.match4;
   const doraId = context.doraIndicator !== undefined ? getDoraFromIndicator(context.doraIndicator) : -1;
 
-  // 同じ牌（＝質問された牌が実は最善手だった！）
-  if (targetCand.discard === refCand.discard) {
+  // 同じ牌、または最善手タイ（◎）だった場合
+  if (targetCand.discard === refCand.discard || targetCand.grade === 'best') {
+    const isTie = targetCand.discard !== refCand.discard;
     return [
-      `いえ、**${tLabel}切りはダメどころか最善手（1位）**ですよ！`,
+      isTie
+        ? `**${tLabel}切りは最善手タイ（◎）の好打牌**ですよ！（${rLabel}切りとほぼ互角の最有力候補です）`
+        : `いえ、**${tLabel}切りはダメどころか最善手（1位）**ですよ！`,
       `・${SHANTEN_LABEL(targetCand.shanten)}をキープでき、有効牌も **${targetCand.ukeireKinds}種 ${targetCand.ukeireCount}枚** と最も広いです。`,
       targetCand.goodWaitRate !== null
         ? `・さらに次のツモで良形テンパイになる確率も約 **${Math.round(targetCand.goodWaitRate * 100)}%** あります。`
@@ -342,8 +345,14 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
   if (m4 && m4.riichiAdvice) {
     lines.push(`**【リーチ判断】${m4.riichiAdvice.label}**：${m4.riichiAdvice.reason}`);
   }
-  if (m4 && m4.isFuriten && best.shanten === 0) {
+  if (best.isOpenNoYaku && best.shanten === 0) {
+    lines.push('**【役なしテンパイ注意】** 副露済みで現在の待ち牌にアガリ役がありません。タンヤオ・役牌・混一色など役が付く形への組み替えを検討してください。');
+  }
+  if (m4 && (m4.isFuriten || m4.willBeFuriten) && best.shanten === 0) {
     lines.push('**【フリテン注意】** 待ち牌が自分の河にある（または見逃し済み）ため、他家からロンできません（ツモ和了のみ）。');
+  }
+  if (best.isDoraDiscard) {
+    lines.push(`※ **${bestLabel}** はドラですが、受け入れ・テンパイ速度の差が大きいため切る価値が高い局面です。`);
   }
 
   const reasons = [];
@@ -866,10 +875,43 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     /(一つ前|ひとつ前|1つ前|１つ前|さっき|前の|直前|切った牌|切った打牌|だめだっ|ダメだっ|悪かった|ミス|ロス|前の1打|さっきの1打)/.test(q);
 
   if (asksAboutPrevious && (mentionedTiles.length === 0 || mentionedTiles.includes(lastDiscard.tileId))) {
+    const prevM4 = lastDiscard.context?.match4;
+    const prevWasRiichi = Boolean(lastDiscard.wasRiichiBefore || lastDiscard.context?.isRiichi || prevM4?.riichiFlags?.[0]);
+    if (prevWasRiichi) {
+      return `**1つ前の打牌（${lastDiscard.turn}巡目：${tileToShortLabel(lastDiscard.tileId)}ツモ切り）**\n\nすでにリーチ宣言済みだったため、一番右のツモ牌を切るしかできない強制打牌でした（評価対象外です）。アガリ牌のツモを待ちましょう。`;
+    }
+
     const prevAna = lastDiscard.analysis;
     const prevCand = prevAna.candidates.find((c) => c.discard === lastDiscard.tileId);
     if (prevCand) {
-      const prevM4 = lastDiscard.context?.match4;
+      // ベタオリ推奨局面だった場合は「守備評価」を最優先にし、安全牌切りを牌効率ロスで批判しない！
+      if (prevM4 && prevM4.threats && prevM4.threats.length > 0 && prevM4.pushFold?.stance === 'BETAORI') {
+        const pf = prevM4.pushFold;
+        const safeInfo = prevM4.safetyMap?.get(lastDiscard.tileId);
+        const recLabel = tileToShortLabel(pf.recommendedDiscard);
+        const recSafe = prevM4.safetyMap?.get(pf.recommendedDiscard);
+        const cutLabel = tileToShortLabel(lastDiscard.tileId);
+        if (safeInfo && (safeInfo.score >= 70 || lastDiscard.tileId === pf.recommendedDiscard)) {
+          return [
+            `**1つ前の打牌評価（${lastDiscard.turn}巡目：${cutLabel}切り）— 好守備 ◎**`,
+            '',
+            `・当時の押し引き判定：**${pf.stanceLabel}**`,
+            `・切った **${cutLabel}** の安全度：**${safeInfo.label}（${safeInfo.score}/100点）** — ${safeInfo.reason}`,
+            '',
+            `相手リーチに対して放銃リスクをしっかり抑えた素晴らしいベタオリ判断です！牌効率より安全度を優先したのは完全に正解でした。`,
+          ].join('\n');
+        }
+        return [
+          `**1つ前の打牌評価（${lastDiscard.turn}巡目：${cutLabel}切り）— 放銃リスク注意**`,
+          '',
+          `・当時の押し引き判定：**${pf.stanceLabel}**`,
+          `・切った **${cutLabel}** の安全度：${safeInfo ? `**${safeInfo.label}（${safeInfo.score}/100点）** — ${safeInfo.reason}` : '危険牌'}`,
+          `・当時の最安全候補：**${recLabel}切り**${recSafe ? `（${recSafe.label} / ${recSafe.score}点）` : ''}`,
+          '',
+          `ベタオリ推奨局面では、手牌の形を崩してでも最安全牌（${recLabel}）から切る方が長期的に大きく得になります。`,
+        ].join('\n');
+      }
+
       let pfNote = '';
       if (prevM4 && prevM4.threats && prevM4.threats.length > 0 && prevM4.pushFold) {
         const safeInfo = prevM4.safetyMap?.get(lastDiscard.tileId);
@@ -913,6 +955,28 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
       const c1 = targetAnalysis.candidates.find((c) => c.discard === mentionedTiles[0]);
       const c2 = targetAnalysis.candidates.find((c) => c.discard === mentionedTiles[1]);
       if (c1 && c2) {
+        const targetM4 = targetContext.match4;
+        // ベタオリ推奨局面では牌効率ではなく守備安全度で比較する！
+        if (
+          targetM4 &&
+          targetM4.threats?.length > 0 &&
+          targetM4.pushFold?.stance === 'BETAORI' &&
+          targetM4.safetyMap?.has(c1.discard) &&
+          targetM4.safetyMap?.has(c2.discard)
+        ) {
+          const s1 = targetM4.safetyMap.get(c1.discard);
+          const s2 = targetM4.safetyMap.get(c2.discard);
+          const safer = s1.score >= s2.score ? { c: c1, s: s1 } : { c: c2, s: s2 };
+          const riskier = safer.c === c1 ? { c: c2, s: s2 } : { c: c1, s: s1 };
+          return [
+            `${prefix}今は **${targetM4.pushFold.stanceLabel}** の局面のため、安全度で比べると **${tileToShortLabel(safer.c.discard)}切り** の方が圧倒的に有利です！`,
+            '',
+            `・**${tileToShortLabel(safer.c.discard)}**：安全度 **${safer.s.label}（${safer.s.score}点）** — ${safer.s.reason}`,
+            `・**${tileToShortLabel(riskier.c.discard)}**：安全度 **${riskier.s.label}（${riskier.s.score}点）** — ${riskier.s.reason}`,
+            '',
+            `相手リーチ中は自分の受け入れよりも放銃回避が最優先なので、安全な **${tileToShortLabel(safer.c.discard)}** を選びましょう。`,
+          ].join('\n');
+        }
         const better = c1.compositeScore >= c2.compositeScore ? c1 : c2;
         const worse = better === c1 ? c2 : c1;
         return `${prefix}**${tileToShortLabel(c1.discard)}切り** と **${tileToShortLabel(c2.discard)}切り** を直接比べると、**${tileToShortLabel(better.discard)}切り** の方が有利です！\n\n${explainTileDifference(
@@ -934,6 +998,15 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
       if (inHand && forbiddenSet && forbiddenSet.has(tid)) {
         const curBest = targetAnalysis.bestCandidate ? tileToShortLabel(targetAnalysis.bestCandidate.discard) : '';
         return `**${tileToShortLabel(tid)}** は今の手牌にありますが、鳴いた直後の **「食い替え禁止」ルール** に該当するため、この巡目は切れません。別の牌を選んでください${curBest ? `（おすすめは **${curBest}切り** です）` : ''}。`;
+      }
+      // すでに副露（ポン/チー）で晒している牌を聞かれた場合
+      const openMelds = targetContext.match4?.openMelds || [];
+      const inOpenMeld = openMelds.some((m) =>
+        (m.tiles || []).some((t) => (typeof t === 'number' ? t : t.id) === tid)
+      );
+      if (inOpenMeld) {
+        const curBest = targetAnalysis.bestCandidate ? tileToShortLabel(targetAnalysis.bestCandidate.discard) : '';
+        return `**${tileToShortLabel(tid)}** はすでに副露（ポン・チー）で場に晒しているため、手牌から切ることはできません。残りの手牌から選びましょう${curBest ? `（今のおすすめは **${curBest}切り** です）` : ''}。`;
       }
       // 河やドラにあるかもしれない／単純に手牌にないことを丁寧に伝える
       const curBest = targetAnalysis.bestCandidate ? tileToShortLabel(targetAnalysis.bestCandidate.discard) : '';
@@ -1446,6 +1519,15 @@ export function generateOnePointAdvice(analysis, context = {}) {
         askPrompt: '空テンのときはどう立ち回るのが正解ですか？',
       };
     }
+    if (best.isOpenNoYaku) {
+      return {
+        tag: '役なしテンパイ注意',
+        tone: 'danger',
+        title: `${bestLabel}切りはテンパイですが「役なし」でアガれません`,
+        body: '副露済みで現在の待ち牌にアガリ役が成立していません。タンヤオ・役牌・混一色など役が付く形への組み替えを検討しましょう。',
+        askPrompt: '役なしテンパイからどうやって役を作れば良いですか？',
+      };
+    }
     if (m4 && m4.riichiAdvice) {
       return {
         tag: 'テンパイ・リーチ判断',
@@ -1455,10 +1537,11 @@ export function generateOnePointAdvice(analysis, context = {}) {
         askPrompt: 'ここはリーチとダマテンどちらが得ですか？',
       };
     }
-    const furitenNote = m4?.isFuriten ? ' ※フリテン状態のためロン不可（ツモのみ）です。' : '';
+    const furitenFlag = Boolean(m4?.isFuriten || m4?.willBeFuriten);
+    const furitenNote = furitenFlag ? ' ※フリテン状態になるためロン不可（ツモ和了のみ）です。' : '';
     return {
-      tag: 'テンパイ',
-      tone: m4?.isFuriten ? 'warn' : 'good',
+      tag: furitenFlag ? 'フリテンテンパイ注意' : 'テンパイ',
+      tone: furitenFlag ? 'warn' : 'good',
       title: `${bestLabel}切りでテンパイ（${best.waitQuality || ''}・残り${best.ukeireCount}枚）`,
       body: isOpen
         ? `副露済みのためアガリ役が成立しているか確認しつつ、最速アガリを狙いましょう。${furitenNote}`
@@ -1570,12 +1653,14 @@ export function generateOnePointAdvice(analysis, context = {}) {
 export function generateRoundSummaryAdvice(params) {
   if (params.mode === 'solo') {
     const { discards = [], status, turn, winEval } = params;
-    if (discards.length === 0) return null;
+    // リーチ後の強制ツモ切り巡目は評価対象外とする（誤指摘防止）
+    const evaluated = discards.filter((d) => !d.wasRiichiBefore);
+    if (evaluated.length === 0) return null;
 
     let bestHits = 0;
     let worstTurn = null;
     let worstLoss = 0;
-    for (const d of discards) {
+    for (const d of evaluated) {
       if (d.chosenCandidate.grade === 'best') bestHits++;
       const loss = d.chosenCandidate.isShantenBack
         ? 99
@@ -1585,7 +1670,7 @@ export function generateRoundSummaryAdvice(params) {
         worstTurn = d;
       }
     }
-    const bestRate = Math.round((bestHits / discards.length) * 100);
+    const bestRate = Math.round((bestHits / evaluated.length) * 100);
 
     if (worstTurn && (worstTurn.chosenCandidate.isShantenBack || worstLoss >= 3)) {
       const wChosen = tileToShortLabel(worstTurn.tile.id, worstTurn.tile.isRed);

@@ -6,8 +6,9 @@ import {
   getDoraFromIndicator,
   parseHandString,
 } from '../src/engine/tiles.js';
-import { analyzeHand14 } from '../src/engine/efficiency.js';
+import { analyzeHand14, evaluateYakuPotential } from '../src/engine/efficiency.js';
 import {
+  evaluateCallDecision,
   evaluateHandSafety,
   evaluatePushFold,
   evaluateRiichiDecision,
@@ -178,6 +179,115 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   assert.ok(gemCtx.includes('非門前'), '非門前フラグが含まれること');
   assert.ok(gemCtx.includes('フリテン中'), 'フリテン状態が含まれること');
   assert.ok(gemCtx.includes('食い替え禁止牌: 3萬・6萬'), '食い替え禁止牌が含まれること');
+
+  // 8. ベタオリで最安全牌(現物)を切った直後の「1つ前の打牌評価」で好守備と肯定し、牌効率ロス批判しないこと
+  const prevBetaHand = parseHandString('135m259p1457s1237z');
+  const oppBeta = { name: '上家CPU', isRiichi: true, isDealer: false, seatWind: 30, genbutsuSet: new Set([0]), openMelds: [] };
+  const prevBetaAna = analyzeHand14(prevBetaHand.counts);
+  const prevBetaSf = evaluateHandSafety([...new Set(prevBetaHand.ids)], [oppBeta], emptyCounts());
+  const prevBetaPf = evaluatePushFold(prevBetaAna, [oppBeta], prevBetaSf, { doraCount: 0, turn: 10 });
+  const prevBetaCtx = {
+    handTiles: prevBetaHand.tiles,
+    doraIndicator: 0,
+    turn: 10,
+    match4: { threats: [oppBeta], safetyMap: prevBetaSf, pushFold: prevBetaPf, meldCounts: [0, 0, 0, 0], riichiFlags: [false, false, false, true] },
+  };
+  const ansPrevBeta = answerLocalQuestion('1つ前に切った牌を評価して', prevBetaAna, null, {
+    handTiles: prevBetaHand.tiles,
+    lastDiscard: { turn: 10, tileId: 0, analysis: prevBetaAna, context: prevBetaCtx },
+  });
+  assert.ok(ansPrevBeta.includes('好守備') && !ansPrevBeta.includes('損なポイント'), `ベタオリ最安全牌切りは好守備と評価すべき: ${ansPrevBeta}`);
+
+  // 9. ベタオリ局面での2牌比較「1萬と5索どっちがいい？」で安全牌(1萬)を推奨すること
+  const ans2TileBeta = answerLocalQuestion('1萬と5索どっちがいい？', prevBetaAna, null, prevBetaCtx);
+  assert.ok(ans2TileBeta.includes('1萬切り** の方が圧倒的に有利'), `ベタオリ中の2牌比較は安全度で1萬を推すべき: ${ans2TileBeta}`);
+
+  // 10. リーチ中の強制ツモ切り直後に「1つ前の打牌を評価して」でロス扱いしないこと＆局総評からも除外されること
+  const ansPrevRiichi = answerLocalQuestion('1つ前に切った牌を評価して', riichiAna, null, {
+    handTiles: riichiHand.tiles,
+    lastDiscard: { turn: 9, tileId: 27, wasRiichiBefore: true, analysis: riichiAna, context: riichiCtx },
+  });
+  assert.ok(ansPrevRiichi.includes('強制打牌') || ansPrevRiichi.includes('評価対象外'), `リーチ中ツモ切りは評価対象外と答えるべき: ${ansPrevRiichi}`);
+  const soloSum = generateRoundSummaryAdvice({
+    mode: 'solo',
+    status: 'won',
+    turn: 11,
+    winEval: { points: { text: '2,000 / 4,000点' } },
+    discards: [
+      { turn: 5, tile: { id: 27, isRed: false }, wasRiichiBefore: false, chosenCandidate: { grade: 'best', isShantenBack: false, ukeireCount: 16 }, bestCandidate: { discard: 27, ukeireCount: 16 } },
+      { turn: 8, tile: { id: 0, isRed: false }, wasRiichiBefore: true, chosenCandidate: { grade: 'back', isShantenBack: true, ukeireCount: 4 }, bestCandidate: { discard: 27, ukeireCount: 16 } },
+    ],
+  });
+  assert.equal(soloSum.reviewIndex, null, 'リーチ後の強制ツモ切りを「一番の見直しポイント」にしてはいけない');
+
+  // 11. 誤役ポテンシャル防止（字牌だらけの平和、他スート副露あり清一色/混一色、他スート2副露あり一通）
+  const honorRich = parseHandString('234m45p1234567z8s');
+  assert.equal(evaluateYakuPotential(honorRich.counts).potential.includes('平和(ピンフ)'), false, '字牌だらけで平和候補を出さないこと');
+
+  const otherSuitOpen = [{ type: 'chi', tiles: [{ id: 9 }, { id: 10 }, { id: 11 }] }];
+  const manzu10 = parseHandString('123456789m2m');
+  assert.equal(
+    evaluateYakuPotential(manzu10.counts, { fixedMelds: 1, openMelds: otherSuitOpen }).potential.some((y) => y.includes('一色')),
+    false,
+    '他スート副露済みで清一色・混一色を出さないこと'
+  );
+
+  const twoNonIttsuOpen = [
+    { type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] },
+    { type: 'chi', tiles: [{ id: 10 }, { id: 11 }, { id: 12 }] },
+  ];
+  assert.equal(
+    evaluateYakuPotential(parseHandString('1234567m').counts, { fixedMelds: 2, openMelds: twoNonIttsuOpen }).potential.includes('一気通貫の種'),
+    false,
+    '他スート2副露済みで一気通貫の種を出さないこと'
+  );
+
+  // 12. 111m999p11z入り手牌で中張牌チーに対し「喰いタン」と誤推奨しないこと
+  const yaochuClosed = parseHandString('111m999p11z45s236m').counts;
+  const chi6sOpt = { type: 'chi', targetTileId: 23, consumeIds: [21, 22], meldTiles: [21, 22, 23] };
+  const callAdv = evaluateCallDecision(yaochuClosed, [], chi6sOpt, { doraId: 0, seatWind: 27, roundWind: 27, turn: 5 });
+  assert.equal(callAdv.recommend, 'SKIP', '111m999p11zの手牌で喰いタン仕掛けを推奨してはいけない');
+  assert.equal(callAdv.reason.includes('喰いタン'), false);
+
+  // 13. 副露済みテンパイで「役あり(タンヤオ)テンパイ」が「役なしテンパイ」より必ず優先されること
+  const openTanyaoVsNoYaku = parseHandString('1234m4556667s'); // 11枚 + 456pチー
+  const chi456p = [{ type: 'chi', tiles: [{ id: 12 }, { id: 13 }, { id: 14 }] }];
+  const openNoYakuVis = emptyCounts();
+  openNoYakuVis[0] = 3; // 1m見え
+  const anaOpenYaku = analyzeHand14(openTanyaoVsNoYaku.counts, { fixedMelds: 1, openMelds: chi456p, externalVisible: openNoYakuVis });
+  assert.notEqual(anaOpenYaku.bestCandidate.discard, 3, '4m切り(123m残り役なし)ではなくタンヤオ確定打牌を優先すべき');
+  assert.equal(anaOpenYaku.candidates.find((c) => c.discard === 3).isOpenNoYaku, true, '4m切りは副露役なしテンパイと判定されること');
+
+  // 14. 空テン(残り0枚)＋ドラ2で相手リーチに対して危険牌押し推奨にならずベタオリになること
+  const karaPushHand = parseHandString('123456m89p55789s5m');
+  const karaVis = emptyCounts();
+  karaVis[15] = 4; // 7p 4枚見え
+  const karaPushAna = analyzeHand14(karaPushHand.counts, { externalVisible: karaVis, doraIds: [16] });
+  const karaOpp = { name: '下家CPU', isRiichi: true, isDealer: false, seatWind: 28, genbutsuSet: new Set([0]), openMelds: [] };
+  const karaSf = evaluateHandSafety([...new Set(karaPushHand.ids)], [karaOpp], karaVis, { doraId: 16 });
+  const karaPf = evaluatePushFold(karaPushAna, [karaOpp], karaSf, { doraCount: 2, turn: 12 });
+  assert.equal(karaPf.stance, 'BETAORI', '空テン対リーチで危険牌を押させずベタオリ推奨にすること');
+
+  // 15. ポン済みの牌について質問したとき「副露で晒している」と答えること
+  const openWhiteHand = parseHandString('23m456p67s2258s');
+  const openWhiteMelds = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  const openWhiteAna = analyzeHand14(openWhiteHand.counts, { fixedMelds: 1, openMelds: openWhiteMelds });
+  const ansOpenWhite = answerLocalQuestion('白はどう？', openWhiteAna, null, {
+    handTiles: openWhiteHand.tiles,
+    match4: { meldCounts: [1, 0, 0, 0], openMelds: openWhiteMelds, threats: [], safetyMap: new Map() },
+  });
+  assert.ok(ansOpenWhite.includes('副露'), `ポン済みの牌は副露済みと説明すべき: ${ansOpenWhite}`);
+
+  // 16. 切るとフリテンになるテンパイ打牌でワンポイントアドバイスがフリテン警告すること
+  const willFuriHand = parseHandString('45m123456p22789s1z');
+  const willFuriAna = analyzeHand14(willFuriHand.counts);
+  const tipWillFuri = generateOnePointAdvice(willFuriAna, {
+    handTiles: willFuriHand.tiles,
+    doraIndicator: 0,
+    turn: 8,
+    match4: { meldCounts: [0, 0, 0, 0], riichiFlags: [false, false, false, false], isFuriten: false, willBeFuriten: true, threats: [], safetyMap: new Map() },
+  });
+  assert.ok(tipWillFuri.body.includes('フリテン') || tipWillFuri.tag.includes('フリテン'), '切るとフリテンになることを事前警告すべき');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

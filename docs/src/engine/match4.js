@@ -357,6 +357,16 @@ export class Match4Engine {
       }
     }
 
+    // 切るとフリテンになるかを常に計算（門前・副露問わずワンポイント警告に使用）
+    this.playerWillBeFuriten = false;
+    if (this.playerAnalysis.minShantenAfterDiscard === 0 && this.playerAnalysis.bestCandidate) {
+      const best = this.playerAnalysis.bestCandidate;
+      const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
+      myDiscardIds.add(best.discard);
+      this.playerWillBeFuriten =
+        p.tempFuriten || p.riichiFuriten || best.ukeireTiles.some((u) => myDiscardIds.has(u.id));
+    }
+
     // リーチ可能チェック（門前・点棒1000以上・残り山4枚以上・テンパイ可能）
     if (
       !p.isRiichi &&
@@ -372,10 +382,7 @@ export class Match4Engine {
       const activeWaits = best.ukeireTiles.filter((u) => u.remaining > 0);
       let anyWaitHasYaku = false;
       let allWaitsHaveYaku = activeWaits.length > 0;
-      const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
-      myDiscardIds.add(best.discard);
-      const willBeFuriten =
-        p.tempFuriten || p.riichiFuriten || best.ukeireTiles.some((u) => myDiscardIds.has(u.id));
+      const willBeFuriten = this.playerWillBeFuriten;
 
       for (const w of activeWaits) {
         countsAfterBest[w.id]++;

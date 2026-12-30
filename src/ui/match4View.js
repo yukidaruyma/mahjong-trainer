@@ -87,6 +87,7 @@ export class Match4View {
       openMelds: p.openMelds,
       forbiddenDiscardIds: p.justCalled ? new Set(p.forbiddenDiscardIds) : new Set(),
       isFuriten: g.isSeatFuriten(0),
+      willBeFuriten: Boolean(g.playerWillBeFuriten),
       tsumoTileId: drawnTile ? drawnTile.id : null,
       seatWind: p.seatWind,
       roundWind: g.roundWind,
@@ -188,6 +189,27 @@ export class Match4View {
     const ld = this.lastPlayerDiscard;
     if (!ld || !ld.analysis) return '';
 
+    // リーチ中の強制ツモ切りはロス扱いせず中立表示
+    if (ld.wasRiichiBefore) {
+      return `
+        <div class="prev-eval-card">
+          <div class="prev-eval-tiles">
+            <div class="prev-eval-col">
+              <span class="prev-eval-label">1つ前の打牌（${ld.turn}巡目）</span>
+              <div class="flex-row">
+                ${renderTileSvg(ld.tileId, { isRed: ld.isRed, size: 'sm', isDora: ld.tileId === this.game.doraId })}
+                <div>
+                  <strong>${tileToShortLabel(ld.tileId, ld.isRed)}ツモ切り</strong>
+                  <span class="pill" style="margin-left:4px;">リーチ中（固定）</span>
+                  <div class="muted-text" style="font-size:12px;">リーチ宣言済みのためツモ切りのみ可能です</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     const chosen = ld.analysis.candidates.find((c) => c.discard === ld.tileId);
     const best = ld.analysis.bestCandidate;
     if (!chosen || !best) return '';
@@ -259,7 +281,12 @@ export class Match4View {
         })()
       : '';
 
-    const showVs = pf ? ld.tileId !== recTileId : chosen.grade !== 'best' && ld.tileId !== recTileId;
+    const showVs =
+      pf && pf.stance === 'BETAORI'
+        ? ld.tileId !== recTileId && !(chosenSafety && chosenSafety.score >= 95)
+        : pf
+        ? ld.tileId !== recTileId && chosen.grade !== 'best'
+        : chosen.grade !== 'best' && ld.tileId !== recTileId;
     return `
       <div class="prev-eval-card ${toneClass}">
         <div class="flex-between">
@@ -763,6 +790,7 @@ export class Match4View {
       const snapAnalysis = this.game.playerAnalysis;
       const snapTurn = this.game.turnNumber;
       const snapMatch4 = this.buildMatch4CoachPayload();
+      const wasRiichiBefore = p.isRiichi;
       this.selectedIndex = null;
       if (this.game.playerDiscard(idx)) {
         if (snapTile && snapAnalysis) {
@@ -772,7 +800,7 @@ export class Match4View {
           const isDefenseMiss = Boolean(
             pf && pf.stance === 'BETAORI' && chosenSafe && chosenSafe.score < 70 && snapTile.id !== pf.recommendedDiscard
           );
-          if (!p.isRiichi && chosenCand) {
+          if (!wasRiichiBefore && chosenCand) {
             this.roundDiscards.push({
               turn: snapTurn,
               tileId: snapTile.id,
@@ -786,11 +814,13 @@ export class Match4View {
             turn: snapTurn,
             tileId: snapTile.id,
             isRed: snapTile.isRed,
+            wasRiichiBefore,
             analysis: snapAnalysis,
             context: {
               handTiles: snapHand,
               doraIndicator: this.game.doraIndicator.id,
               turn: snapTurn,
+              isRiichi: wasRiichiBefore,
               match4: snapMatch4,
             },
           };

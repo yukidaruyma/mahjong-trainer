@@ -213,11 +213,13 @@ export class SoloTrainer {
       ? {
           turn: lastDisc.turn,
           tileId: lastDisc.tile.id,
+          wasRiichiBefore: Boolean(lastDisc.wasRiichiBefore),
           analysis: lastDisc.analysisSnapshot,
           context: {
             handTiles: lastDisc.handSnapshot,
             doraIndicator: this.doraIndicator.id,
             turn: lastDisc.turn,
+            isRiichi: Boolean(lastDisc.wasRiichiBefore),
           },
         }
       : null;
@@ -436,21 +438,23 @@ export class SoloTrainer {
   }
 
   getRoundStats() {
-    if (this.discards.length === 0) {
+    // リーチ後の強制ツモ切りは採点対象外にする（誤減点防止）
+    const evaluated = this.discards.filter((d) => !d.wasRiichiBefore);
+    if (evaluated.length === 0) {
       return { bestRate: 100, avgLoss: 0, totalTurns: 0, missCount: 0 };
     }
     let bestHits = 0;
     let totalLoss = 0;
     let missCount = 0;
-    for (const d of this.discards) {
+    for (const d of evaluated) {
       if (d.chosenCandidate.grade === 'best') bestHits++;
       if (d.chosenCandidate.grade === 'miss' || d.chosenCandidate.grade === 'back') missCount++;
       totalLoss += d.chosenCandidate.ukeireLoss ?? 8;
     }
     return {
-      bestRate: Math.round((bestHits / this.discards.length) * 100),
-      avgLoss: (totalLoss / this.discards.length).toFixed(1),
-      totalTurns: this.discards.length,
+      bestRate: Math.round((bestHits / evaluated.length) * 100),
+      avgLoss: (totalLoss / evaluated.length).toFixed(1),
+      totalTurns: evaluated.length,
       missCount,
     };
   }
@@ -575,6 +579,29 @@ export class SoloTrainer {
   renderPrevDiscardCard() {
     if (this.discards.length === 0 || this.reviewIndex !== null) return '';
     const last = this.discards[this.discards.length - 1];
+    // リーチ後の強制ツモ切りはロス扱いせず中立表示
+    if (last.wasRiichiBefore) {
+      return `
+        <div class="prev-eval-card">
+          <div class="flex-between">
+            <div class="prev-eval-tiles">
+              <div class="prev-eval-col">
+                <span class="prev-eval-label">1つ前の打牌（${last.turn}巡目）</span>
+                <div class="flex-row">
+                  ${renderTileSvg(last.tile.id, { isRed: last.tile.isRed, size: 'sm', isDora: last.tile.id === this.doraId })}
+                  <div>
+                    <strong>${tileToShortLabel(last.tile.id, last.tile.isRed)}ツモ切り</strong>
+                    <span class="pill" style="margin-left:4px;">リーチ中（固定）</span>
+                    <div class="muted-text" style="font-size:12px;">リーチ宣言済みのためツモ切りのみ可能です</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-outline btn-xs" data-review-idx="${this.discards.length - 1}">当時の手牌を見る</button>
+          </div>
+        </div>
+      `;
+    }
     const chosen = last.chosenCandidate;
     const best = last.bestCandidate;
     const isBest = chosen.grade === 'best';
@@ -674,11 +701,12 @@ export class SoloTrainer {
         ? '<span class="muted-text" style="font-size:12px;">まだ打牌していません。手牌をクリックして切ってみましょう！</span>'
         : this.discards
             .map((d, i) => {
-              const sym = GRADE_SYMBOL[d.chosenCandidate.grade] || '・';
+              const sym = d.wasRiichiBefore ? '・' : (GRADE_SYMBOL[d.chosenCandidate.grade] || '・');
+              const dotClass = d.wasRiichiBefore ? 'grade-ok' : `grade-${d.chosenCandidate.grade}`;
               return `
-                <button type="button" class="river-item ${this.reviewIndex === i ? 'is-reviewing' : ''} ${d.isRiichiTile ? 'is-riichi-river' : ''}" data-review-idx="${i}" title="${d.turn}巡目: ${tileToShortLabel(d.tile.id)}切り${d.isRiichiTile ? '【リーチ宣言牌】' : ''} (${d.chosenCandidate.gradeLabel}) — クリックで当時の局面を再現">
+                <button type="button" class="river-item ${this.reviewIndex === i ? 'is-reviewing' : ''} ${d.isRiichiTile ? 'is-riichi-river' : ''}" data-review-idx="${i}" title="${d.turn}巡目: ${tileToShortLabel(d.tile.id)}切り${d.isRiichiTile ? '【リーチ宣言牌】' : d.wasRiichiBefore ? '【リーチ中ツモ切り】' : ` (${d.chosenCandidate.gradeLabel})`} — クリックで当時の局面を再現">
                   ${renderTileSvg(d.tile.id, { isRed: d.tile.isRed, size: 'sm', isDora: d.tile.id === this.doraId })}
-                  <span class="river-grade-dot grade-${d.chosenCandidate.grade}">${sym}</span>
+                  <span class="river-grade-dot ${dotClass}">${sym}</span>
                 </button>
               `;
             })
