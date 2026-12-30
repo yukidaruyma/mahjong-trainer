@@ -109,7 +109,7 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
       wallDesc = '2が4枚見え（ノーチャンス）';
     } else if (vAt(3) >= 4) {
       isNoChance = true;
-      wallDesc = '3が4枚見え（両面・ペンチャンなし）';
+      wallDesc = '3が4枚見え（2-3の両面待ちなし）';
     } else if (vAt(2) === 3 || vAt(3) === 3) {
       isOneChance = true;
       wallDesc = 'ワンチャンス';
@@ -131,7 +131,7 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
       wallDesc = '8が4枚見え（ノーチャンス）';
     } else if (vAt(7) >= 4) {
       isNoChance = true;
-      wallDesc = '7が4枚見え（両面・ペンチャンなし）';
+      wallDesc = '7が4枚見え（7-8の両面待ちなし）';
     } else if (vAt(8) === 3 || vAt(7) === 3) {
       isOneChance = true;
       wallDesc = 'ワンチャンス';
@@ -365,17 +365,57 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
 }
 
 /**
- * テンパイ時のリーチ vs ダマテン判断
+ * テンパイ時のリーチ vs ダマテン判断（空テン・フリテン・片アガリも厳密考慮）
  */
 export function evaluateRiichiDecision(bestCandidate, opts = {}) {
-  const { doraCount = 0, hasNaturalYaku = false, opponentRiichiCount = 0, isDealer = false } = opts;
+  const {
+    doraCount = 0,
+    hasNaturalYaku = false,
+    allWaitsHaveYaku = hasNaturalYaku,
+    opponentRiichiCount = 0,
+    isDealer = false,
+    isFuriten = false,
+  } = opts;
   const isGoodWait = bestCandidate.ukeireKinds >= 2 || bestCandidate.ukeireCount >= 6;
 
+  // 0. 空テン（残り待ち牌0枚）は絶対リーチ非推奨
+  if (bestCandidate.ukeireCount === 0) {
+    return {
+      recommend: 'DAMA',
+      label: 'リーチ非推奨（空テン・残り0枚）',
+      reason: '待ち牌がすでに4枚すべて見えている「空テン」のため、このままリーチしてもアガれません。ダマで待ち変えや流局テンパイ維持を狙いましょう。',
+    };
+  }
+
+  // 1. フリテン時の判断
+  if (isFuriten) {
+    if (isGoodWait && bestCandidate.ukeireCount >= 4) {
+      return {
+        recommend: 'RIICHI',
+        label: 'フリテンリーチ有力（良形・ツモ勝負）',
+        reason: `フリテン中（ロン不可・ツモ和了のみ）ですが、残り${bestCandidate.ukeireCount}枚の良形待ちなのでリーチして高打点ツモと他家への抑止力を狙う価値が高いです。`,
+      };
+    }
+    return {
+      recommend: 'DAMA',
+      label: 'ダマテン推奨（フリテン・待ち変え優先）',
+      reason: 'フリテン状態（ロン不可）かつ待ち枚数が少ないため、リーチで手牌を固定せずダマで手変わり（フリテン解消・良形変化）を待つのが有利です。',
+    };
+  }
+
+  // 2. 役なし / 片アガリ（一部の待ちで役がない）
   if (!hasNaturalYaku) {
     return {
       recommend: 'RIICHI',
       label: '即リーチ推奨（役なし）',
       reason: 'ダマテンでは役がなくロンできません。即リーチでアガリと裏ドラ・一発を狙いましょう。',
+    };
+  }
+  if (!allWaitsHaveYaku && opponentRiichiCount === 0) {
+    return {
+      recommend: 'RIICHI',
+      label: '即リーチ推奨（片アガリ解消）',
+      reason: 'ダマテンだと一部の待ち牌で役が成立しない（片アガリ）ため、リーチしてどの待ちでも確実にアガれるようにするのが有利です。',
     };
   }
 

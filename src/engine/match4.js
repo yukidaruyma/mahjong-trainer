@@ -349,17 +349,59 @@ export class Match4Engine {
       isMenzen: p.openMelds.length === 0,
     });
 
-    // リーチ可能チェック
-    if (!p.isRiichi && p.openMelds.length === 0 && this.scores[0] >= 1000 && this.playerAnalysis.minShantenAfterDiscard === 0) {
+    // すでにリーチ中の場合、推奨打牌は必ずツモ牌（ツモ切りのみ合法）に揃える
+    if (p.isRiichi) {
+      const drawnTile = p.hand.find((t) => t.uid === p.lastDrawnUid) || p.hand[p.hand.length - 1];
+      if (drawnTile) {
+        this.playerPushFold.recommendedDiscard = drawnTile.id;
+      }
+    }
+
+    // リーチ可能チェック（門前・点棒1000以上・残り山4枚以上・テンパイ可能）
+    if (
+      !p.isRiichi &&
+      p.openMelds.length === 0 &&
+      this.scores[0] >= 1000 &&
+      this.wall.length >= 4 &&
+      this.playerAnalysis.minShantenAfterDiscard === 0
+    ) {
       const best = this.playerAnalysis.bestCandidate;
-      const hasNaturalYaku = best.yakuPotential.some(
-        (y) => y.includes('タンヤオ') || y.includes('平和') || y.includes('役牌') || y.includes('七対子')
-      );
+      // 厳密に「ダマテン（非リーチ・ロン）で各待ち牌に役が成立するか」をスコアエンジンで検証
+      const countsAfterBest = counts.slice();
+      countsAfterBest[best.discard]--;
+      const activeWaits = best.ukeireTiles.filter((u) => u.remaining > 0);
+      let anyWaitHasYaku = false;
+      let allWaitsHaveYaku = activeWaits.length > 0;
+      const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
+      myDiscardIds.add(best.discard);
+      const willBeFuriten =
+        p.tempFuriten || p.riichiFuriten || best.ukeireTiles.some((u) => myDiscardIds.has(u.id));
+
+      for (const w of activeWaits) {
+        countsAfterBest[w.id]++;
+        const ev = evaluateWinningHand(countsAfterBest, {
+          openMelds: [],
+          winTile: w.id,
+          isTsumo: false,
+          isMenzen: true,
+          isRiichi: false,
+          isDealer: p.isDealer,
+          seatWind: p.seatWind,
+          roundWind: this.roundWind,
+          doraCount,
+        });
+        countsAfterBest[w.id]--;
+        if (ev.isValid) anyWaitHasYaku = true;
+        else allWaitsHaveYaku = false;
+      }
+
       this.playerRiichiAdvice = evaluateRiichiDecision(best, {
         doraCount,
-        hasNaturalYaku,
+        hasNaturalYaku: anyWaitHasYaku,
+        allWaitsHaveYaku,
         opponentRiichiCount: threats.filter((t) => t.isRiichi).length,
         isDealer: p.isDealer,
+        isFuriten: willBeFuriten,
       });
     } else {
       this.playerRiichiAdvice = null;
@@ -379,6 +421,7 @@ export class Match4Engine {
       p.isRiichi ||
       p.openMelds.length > 0 ||
       this.scores[0] < 1000 ||
+      this.wall.length < 4 ||
       !this.playerAnalysis ||
       this.playerAnalysis.minShantenAfterDiscard !== 0
     ) {
@@ -903,13 +946,15 @@ export class Match4Engine {
       }
     }
 
-    // リーチ判断（門前・点棒1000以上・テンパイ）
+    // リーチ判断（門前・点棒1000以上・残り山4枚以上・テンパイ・空テン除外）
     const chosenCand = analysis.candidates.find((c) => c.discard === chosenTileId);
     if (
       p.openMelds.length === 0 &&
       this.scores[seat] >= 1000 &&
+      this.wall.length >= 4 &&
       chosenCand &&
-      chosenCand.shanten === 0
+      chosenCand.shanten === 0 &&
+      chosenCand.ukeireCount > 0
     ) {
       shouldRiichi = true;
     }

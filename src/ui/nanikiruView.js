@@ -5,6 +5,7 @@
 import { NANIKIRU_PROBLEMS } from '../data/nanikiruProblems.js';
 import { getDoraFromIndicator, parseHandString, tileToShortLabel } from '../engine/tiles.js';
 import { analyzeHand14 } from '../engine/efficiency.js';
+import { generateOnePointAdvice } from '../coach/coach.js';
 import { renderTileButtonHtml, renderTileSvg } from './tileSvg.js';
 
 const STORAGE_KEY = 'janri_nanikiru_progress_v1';
@@ -83,6 +84,8 @@ export class NanikiruTrainer {
         handTiles: this.parsedHand.tiles,
         doraIndicator: this.doraIndicatorId,
         turn: p.turn,
+        seatWind: p.seatWind,
+        roundWind: p.roundWind,
       },
       announce,
       openDrawer,
@@ -193,6 +196,26 @@ export class NanikiruTrainer {
         })
         .join('');
 
+      const tip = generateOnePointAdvice(this.analysis, {
+        handTiles: this.parsedHand.tiles,
+        doraIndicator: this.doraIndicatorId,
+        turn: p.turn,
+        seatWind: p.seatWind,
+        roundWind: p.roundWind,
+      });
+      const onePointHtml = tip
+        ? `
+        <div class="onepoint-card is-${tip.tone}">
+          <div class="onepoint-head">
+            <span class="onepoint-badge">先生のワンポイント</span>
+            <span class="onepoint-tag">${tip.tag}</span>
+          </div>
+          <div class="onepoint-title">${tip.title}</div>
+          <div class="onepoint-body">${tip.body}</div>
+        </div>
+      `
+        : '';
+
       resultHtml = `
         <div class="feedback-banner ${chosenCand.grade === 'best' ? '' : chosenCand.grade === 'good' ? 'is-warn' : 'is-miss'}">
           <div class="flex-between">
@@ -209,6 +232,8 @@ export class NanikiruTrainer {
             </div>
           </div>
         </div>
+
+        ${onePointHtml}
 
         <div class="card">
           <h4 style="margin:0 0 10px;font-size:14px;">打牌候補の比較</h4>

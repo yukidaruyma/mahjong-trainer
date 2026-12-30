@@ -216,12 +216,15 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
 
   // 4. 孤立牌の強さ・役牌の差（受け入れが同数〜僅差のときに決定打！）
   if (Math.abs(ukeDiff) <= 2 && !targetCand.isShantenBack) {
-    const tStr = getIsolatedTileStrength(targetCand.discard, doraId >= 0 ? [doraId] : []);
-    const rStr = getIsolatedTileStrength(refCand.discard, doraId >= 0 ? [doraId] : []);
+    const seatWind = context.seatWind ?? m4?.seatWind ?? 27;
+    const roundWind = context.roundWind ?? m4?.roundWind ?? 27;
+    const isYakuHonor = (id) => isDragon(id) || id === seatWind || id === roundWind;
+    const tStr = getIsolatedTileStrength(targetCand.discard, doraId >= 0 ? [doraId] : [], seatWind, roundWind);
+    const rStr = getIsolatedTileStrength(refCand.discard, doraId >= 0 ? [doraId] : [], seatWind, roundWind);
     if (tStr > rStr) {
       if (isHonor(refCand.discard) && !isHonor(targetCand.discard)) {
         reasons.push(`数牌の **${tLabel}** は隣の牌を引いて順子に育つ伸びしろがありますが、字牌の **${rLabel}** は重なるしか使い道がないため、先に **${rLabel}** を切る方が有利です。`);
-      } else if (isDragon(targetCand.discard) && isHonor(refCand.discard) && !isDragon(refCand.discard)) {
+      } else if (isYakuHonor(targetCand.discard) && isHonor(refCand.discard) && !isYakuHonor(refCand.discard)) {
         reasons.push(`**${tLabel}** は重なれば役がつく「役牌」ですが、**${rLabel}** は役がつかない字牌（オタ風）なので、**${rLabel}** から切るのがセオリーです。`);
       } else {
         reasons.push(`孤立牌としての価値（両面になりやすさ・変化の広さ）で **${tLabel}** を残して **${rLabel}** を切る方が将来的に強い形になりやすいです。`);
@@ -266,8 +269,34 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
     ].join('\n');
   }
 
-  if (analysis && analysis.isAgari && (!m4 || m4.canTsumo)) {
-    return 'すでに **ツモアガリ形が完成** しています！「ツモ和了」ボタンからアガリを宣言できます。';
+  // アガリ形完成時（ツモ和了可能 vs 副露済み役なし）
+  if (analysis && analysis.isAgari) {
+    if (!m4 || m4.canTsumo) {
+      return 'すでに **ツモアガリ形が完成** しています！「ツモ和了」ボタンからアガリを宣言できます。';
+    }
+    const best = analysis.bestCandidate;
+    return [
+      '**【注意：役なしアガリ形】**',
+      '4面子1雀頭の形は完成していますが、**副露済みで役がないためツモ和了できません**。',
+      best
+        ? `ここは **${tileToShortLabel(best.discard)}切り** などから、役牌・タンヤオ・混一色などアガリ役が付く形への組み替えを目指しましょう。`
+        : '役牌・タンヤオ・混一色などアガリ役が付く形へ組み替えましょう。',
+    ].join('\n');
+  }
+
+  // すでにリーチ宣言済み（ツモ切り固定）
+  const isRiichiLocked = Boolean(context.isRiichi || m4?.riichiFlags?.[0]);
+  if (isRiichiLocked && chosenDiscardId === null) {
+    const tsumoId = context.tsumoTileId ?? m4?.tsumoTileId ?? null;
+    const waits = m4?.waits || [];
+    const waitText =
+      waits.length > 0
+        ? `\n・現在の待ち牌：${waits.map((w) => `${tileToShortLabel(w.id)}(残${w.remaining}枚)`).join('、')}`
+        : '';
+    const furitenNote = m4?.isFuriten
+      ? '\n・※現在フリテン状態のため他家からはロンできません（ツモ和了のみ可能）。'
+      : '';
+    return `**【リーチ中：ツモ切りのみ】**\nすでにリーチ宣言済みのため手牌は変えられず、**ツモ切り${tsumoId !== null ? `（${tileToShortLabel(tsumoId)}）` : '（一番右の牌）'}** のみ可能です。アガリ牌のツモ・出アガリを待ちましょう。${waitText}${furitenNote}`;
   }
 
   if (m4 && m4.threats && m4.threats.length > 0 && m4.pushFold) {
@@ -313,11 +342,31 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
   if (m4 && m4.riichiAdvice) {
     lines.push(`**【リーチ判断】${m4.riichiAdvice.label}**：${m4.riichiAdvice.reason}`);
   }
+  if (m4 && m4.isFuriten && best.shanten === 0) {
+    lines.push('**【フリテン注意】** 待ち牌が自分の河にある（または見逃し済み）ため、他家からロンできません（ツモ和了のみ）。');
+  }
 
   const reasons = [];
   const blkBefore = analysis.currentBlocks;
   const blkAfter = best.blocksAfter;
-  if (blkBefore.blockStatus === 'over') {
+  const isSpecialChiitoi =
+    best.shantenType === 'chiitoi' ||
+    (analysis.currentShantenDetail?.type === 'chiitoi' &&
+      analysis.currentShantenDetail.chiitoi < analysis.currentShantenDetail.standard);
+  const isSpecialKokushi =
+    best.shantenType === 'kokushi' ||
+    (analysis.currentShantenDetail?.type === 'kokushi' &&
+      analysis.currentShantenDetail.kokushi < analysis.currentShantenDetail.standard);
+
+  if (isSpecialChiitoi) {
+    reasons.push(
+      `対子が非常に多い **七対子（チートイツ）ルート** の手牌です。通常の5ブロックではなく「異なる7つの対子」を目指し、重なりやすい字牌・端牌や出やすい単騎候補を残して **${bestLabel}** を切るのが効率的です。`
+    );
+  } else if (isSpecialKokushi) {
+    reasons.push(
+      `么九牌（1・9・字牌）が多く集まった **国士無双ルート** です。不要な中張牌や3枚目以降の牌から整理して13種を集めましょう。`
+    );
+  } else if (blkBefore.blockStatus === 'over') {
     reasons.push(
       `手牌が **${blkBefore.blockCount}ブロック（ターツオーバー）** なので、弱いブロックや余剰牌の **${bestLabel}** を整理して理想の5ブロックに近づけるのが基本です。`
     );
@@ -342,10 +391,12 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
     reasons.push(`狙える要素：**${best.yakuPotential.join('・')}**`);
   }
 
-  if (isHonor(best.discard)) {
-    reasons.push(`**${bestLabel}** は順子を作れない字牌のため、数牌より受け入れへの貢献が小さくなります。`);
-  } else if (isTerminal(best.discard) && blkBefore.isolated.includes(best.discard)) {
-    reasons.push(`**${bestLabel}** は端牌（1・9）の孤立牌で両面ターツを作りにくいため、先に処理するのがセオリーです。`);
+  if (!isSpecialChiitoi && !isSpecialKokushi) {
+    if (isHonor(best.discard)) {
+      reasons.push(`**${bestLabel}** は順子を作れない字牌のため、数牌より受け入れへの貢献が小さくなります。`);
+    } else if (isTerminal(best.discard) && blkBefore.isolated.includes(best.discard)) {
+      reasons.push(`**${bestLabel}** は端牌（1・9）の孤立牌で両面ターツを作りにくいため、先に処理するのがセオリーです。`);
+    }
   }
 
   if (reasons.length > 0) {
@@ -359,7 +410,28 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
   return lines.join('\n');
 }
 
-export function describeBlocks(blocks) {
+export function describeBlocks(blocks, analysis = null) {
+  const isSpecialChiitoi =
+    analysis?.currentShantenDetail?.type === 'chiitoi' &&
+    analysis.currentShantenDetail.chiitoi < analysis.currentShantenDetail.standard;
+  const isSpecialKokushi =
+    analysis?.currentShantenDetail?.type === 'kokushi' &&
+    analysis.currentShantenDetail.kokushi < analysis.currentShantenDetail.standard;
+
+  if (isSpecialChiitoi) {
+    return [
+      `**現在の手牌構成（七対子ルート・${SHANTEN_LABEL(analysis.currentShanten)}）**`,
+      `・対子（2枚組）が多く集まっており、通常の4面子1雀頭（5ブロック）よりも **七対子（7対子）** の方が速い手牌です。`,
+      `・孤立牌の中から重なりやすい牌（字牌・1・9・ドラ周辺）を残し、単騎待ちにしたときに出やすい牌を選ぶのがコツです。`,
+    ].join('\n');
+  }
+  if (isSpecialKokushi) {
+    return [
+      `**現在の手牌構成（国士無双ルート・${SHANTEN_LABEL(analysis.currentShanten)}）**`,
+      `・1・9・字牌（么九牌）が多数集まっているため、通常の5ブロックではなく **国士無双（13種コンプリート）** を狙うのが最短です。`,
+    ].join('\n');
+  }
+
   const parts = [];
   if (blocks.fixedMelds > 0) {
     parts.push(`・**副露済み面子 (${blocks.fixedMelds})**：すでに鳴いて確定しているブロック`);
@@ -713,6 +785,10 @@ const MAHJONG_GLOSSARY = [
  */
 function answerGlossaryQuestion(question, context = {}) {
   const q = (question || '').trim();
+  // 「5ブロックで見ると？」「この手のブロックは？」のように現在局面の解析を求める質問は用語辞典に吸わせない
+  if (/(で見ると|どうなる|今の|この手|分解|構成|すべき|切)/.test(q) && !/(とは|ってなに|って何|の意味)/.test(q)) {
+    return null;
+  }
   const isDefinitionQuery = /(とは|って|意味|なに|何\??$|何ですか|教えて|解説|わからな|分からな|知らない)/.test(q);
   const isShortTermOnly = q.length <= 10;
 
@@ -852,6 +928,13 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     const tid = mentionedTiles[0];
     const cand = targetAnalysis.candidates.find((c) => c.discard === tid);
     if (!cand) {
+      // 食い替え禁止牌が今の手牌にある場合はルールを正確に伝える
+      const forbiddenSet = targetContext.match4?.forbiddenDiscardIds;
+      const inHand = (targetContext.handTiles || []).some((t) => (typeof t === 'number' ? t : t.id) === tid);
+      if (inHand && forbiddenSet && forbiddenSet.has(tid)) {
+        const curBest = targetAnalysis.bestCandidate ? tileToShortLabel(targetAnalysis.bestCandidate.discard) : '';
+        return `**${tileToShortLabel(tid)}** は今の手牌にありますが、鳴いた直後の **「食い替え禁止」ルール** に該当するため、この巡目は切れません。別の牌を選んでください${curBest ? `（おすすめは **${curBest}切り** です）` : ''}。`;
+      }
       // 河やドラにあるかもしれない／単純に手牌にないことを丁寧に伝える
       const curBest = targetAnalysis.bestCandidate ? tileToShortLabel(targetAnalysis.bestCandidate.discard) : '';
       return `今の14枚の手牌には **${tileToShortLabel(tid)}** は入っていませんでした（すでに切った牌や別の牌の見間違いでしょうか？）。\n\n今の手牌にある牌で「〇〇はどう？」「何で〇〇がだめなの？」と聞いていただければすぐお答えします！${curBest ? `（今のおすすめは **${curBest}切り** です）` : ''}`;
@@ -863,6 +946,24 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
       return `${prefix}**${tileToShortLabel(tid)} の守備安全度：${s.label}（${s.score} / 100点）**\n\n・理由：${s.reason}\n・ちなみに牌効率面では **${cand.gradeLabel}**（有効牌 ${cand.ukeireCount}枚）です。`;
     }
 
+    // ベタオリ推奨局面では守備の観点（押し引き方針）を先頭で説明して矛盾を防ぐ
+    const targetM4 = targetContext.match4;
+    if (
+      targetM4 &&
+      targetM4.threats?.length > 0 &&
+      targetM4.pushFold?.stance === 'BETAORI' &&
+      targetM4.safetyMap?.has(tid)
+    ) {
+      const pf = targetM4.pushFold;
+      const s = targetM4.safetyMap.get(tid);
+      const recLabel = tileToShortLabel(pf.recommendedDiscard);
+      const recSafe = targetM4.safetyMap.get(pf.recommendedDiscard);
+      if (tid === pf.recommendedDiscard || s.score >= 80) {
+        return `${prefix}**${tileToShortLabel(tid)}切りは、このベタオリ局面で非常に良い守備打牌です！**\n\n・安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・相手がリーチ中の今はアガリよりも放銃回避が最優先のため、牌効率よりも安全度を優先して **${tileToShortLabel(tid)}** を切るのが正解です。`;
+      }
+      return `${prefix}今は **${pf.stanceLabel}** の局面のため、**${tileToShortLabel(tid)}** は放銃リスクの面でおすすめできません。\n\n・**${tileToShortLabel(tid)}** の安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・最安全候補の **${recLabel}**（${recSafe ? `${recSafe.label} / ${recSafe.score}点` : '最安全'}）から切ってベタオリしましょう。`;
+    }
+
     return prefix + explainTileDifference(cand, targetAnalysis.bestCandidate, targetAnalysis, targetContext);
   }
 
@@ -872,17 +973,32 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   const best = analysis.bestCandidate;
   const bestLabel = tileToShortLabel(best.discard);
+  const isRiichiLocked = Boolean(context.isRiichi || m4?.riichiFlags?.[0]);
 
   // 4. 「もっと簡単に」「一言で」「つまり？」「要約」
   if (/(簡単|一言|つまり|要するに|わかりやすく|分かりやすく|初心者)/.test(q)) {
+    if (analysis.isAgari && (!m4 || m4.canTsumo)) {
+      return '一言でいうと **「すでにツモアガリ完成です！『ツモ和了』ボタンを押しましょう！」** という局面です。';
+    }
+    if (analysis.isAgari && m4 && !m4.canTsumo) {
+      return '一言でいうと **「形は完成していますが役がない（役なし）ためアガれません。役が付く形へ組み替えましょう！」** という局面です。';
+    }
+    if (isRiichiLocked) {
+      return '一言でいうと **「リーチ宣言済みなので、一番右の牌をツモ切りしてアガリ牌を待つだけ」** です！';
+    }
     const blk = analysis.currentBlocks;
     const pf = m4?.threats?.length > 0 ? m4.pushFold : null;
     if (pf && pf.stance === 'BETAORI') {
       return `一言でいうと **「今は相手がリーチ中で危険なので、一番安全な ${tileToShortLabel(pf.recommendedDiscard)} を切って守りましょう！」** という局面です。`;
     }
+    const isChiitoi =
+      analysis.currentShantenDetail?.type === 'chiitoi' &&
+      analysis.currentShantenDetail.chiitoi < analysis.currentShantenDetail.standard;
     return [
       `超シンプルに言うと、今は **「${bestLabel}を切る」** のが一番アガリに近いです！`,
-      `① 今は **${blk.blockCount}ブロック**（理想は5ブロック）`,
+      isChiitoi
+        ? `① 今は対子が多い **七対子ルート** です（7つの対子を目指します）`
+        : `① 今は **${blk.blockCount}ブロック**（理想は5ブロック）`,
       `② **${bestLabel}** を切ると、次に来たら嬉しい牌が **${best.ukeireCount}枚** と一番多くなります`,
       `③ 迷ったら「**孤立した字牌 → 1・9 → 弱いターツ**」の順に切っていくと一気に上達します！`,
     ].join('\n');
@@ -929,7 +1045,7 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 7. 5ブロック分解
   if (/(ブロック|分解|構成|整理|形)/.test(q)) {
-    return describeBlocks(analysis.currentBlocks);
+    return describeBlocks(analysis.currentBlocks, analysis);
   }
 
   // 8. 有効牌・嬉しいツモ
@@ -1057,13 +1173,32 @@ ${ldTop5}\n`;
     const scoreText = m4.scores
       .map((sc, i) => `${m4.playerNames[i]}:${sc.toLocaleString()}点${m4.riichiFlags[i] ? '(リーチ中)' : ''}${m4.meldCounts[i] > 0 ? `(${m4.meldCounts[i]}副露)` : ''}`)
       .join(' / ');
+    const openMeldsText =
+      m4.openMelds && m4.openMelds.length > 0
+        ? m4.openMelds
+            .map((m) => `${(m.tiles || []).map((t) => tileToShortLabel(typeof t === 'number' ? t : t.id, Boolean(t.isRed))).join('')}(${m.type === 'pon' || m.type === 'koutsu' ? 'ポン' : 'チー'})`)
+            .join(' / ')
+        : 'なし（門前）';
+    const stateFlags = [];
+    if (m4.meldCounts?.[0] > 0) stateFlags.push('非門前（リーチ・平和・七対子不可）');
+    else stateFlags.push('門前');
+    if (m4.riichiFlags?.[0]) stateFlags.push('リーチ宣言済み（ツモ切りのみ可）');
+    if (m4.isFuriten) stateFlags.push('フリテン中（ロン不可・ツモ和了のみ）');
+    if (m4.canTsumo) stateFlags.push('ツモ和了可能');
+    else if (analysis?.isAgari) stateFlags.push('アガリ形だが役なし（ツモ和了不可）');
+    if (m4.forbiddenDiscardIds && m4.forbiddenDiscardIds.size > 0) {
+      const fLabels = [...m4.forbiddenDiscardIds].map((id) => tileToShortLabel(id)).join('・');
+      stateFlags.push(`食い替え禁止牌: ${fLabels}`);
+    }
     const pfText = m4.pushFold
       ? `\n- 押し引き数理判定: ${m4.pushFold.stanceLabel}（推奨打牌: ${tileToShortLabel(m4.pushFold.recommendedDiscard)}）\n- 安全牌上位: ${(m4.pushFold.safestDiscards || []).slice(0, 3).map((s) => `${tileToShortLabel(s.id)}[${s.label}]`).join('、') || '警戒相手なし'}`
       : '';
     const claimText = m4.pendingClaim
-      ? `\n- 発生中の鳴き/ロン判断: ${tileToShortLabel(m4.pendingClaim.tile.id)} に対して ${m4.pendingClaim.callAdvice.label}`
+      ? `\n- 発生中の鳴き/ロン判断: ${tileToShortLabel(m4.pendingClaim.tile.id)} に対して ${m4.pendingClaim.callAdvice.label}（${m4.pendingClaim.callAdvice.reason}）`
       : '';
-    match4Section = `\n【4人対局の場況】\n- 局: ${m4.roundTitle} / 残り山: ${m4.wallRemaining}枚\n- 点棒・状態: ${scoreText}${pfText}${claimText}\n`;
+    match4Section = `\n【4人対局の場況】\n- 局: ${m4.roundTitle} / 残り山: ${m4.wallRemaining}枚\n- あなたの副露: ${openMeldsText}\n- あなたの状態制約: ${stateFlags.join(' / ')}\n- 点棒・状態: ${scoreText}${pfText}${claimText}\n`;
+  } else if (context.isRiichi) {
+    match4Section = `\n【一人麻雀の状態制約】\n- リーチ宣言済み（ツモ切りのみ可）\n`;
   }
 
   return `【現在の局面情報】
@@ -1185,4 +1320,375 @@ ${systemContext}`,
   }
 
   throw lastError || new Error('Gemini APIへの接続に失敗しました');
+}
+
+/**
+ * 局面（牌譜の1場面）ごとの「先生のワンポイントアドバイス」を厳密データから生成
+ * ※門前/副露・リーチ中・フリテン・空テン・食い替え・押し引き・七対子/国士など全状態で矛盾ゼロを保証
+ *
+ * @returns {{ tag: string, tone: 'good'|'info'|'warn'|'danger', title: string, body: string, askPrompt: string } | null}
+ */
+export function generateOnePointAdvice(analysis, context = {}) {
+  const m4 = context.match4;
+
+  // 1. 鳴き・ロン判断発生中
+  if (m4 && m4.pendingClaim) {
+    const cl = m4.pendingClaim;
+    const tLabel = tileToShortLabel(cl.tile.id, cl.tile.isRed);
+    if (cl.canRon) {
+      return {
+        tag: 'ロン和了',
+        tone: 'good',
+        title: `${tLabel}でロン和了できます（${cl.ronEval.points.text}）`,
+        body: `${cl.ronEval.yaku.map((y) => y.name).join('・')}が成立しています。見逃すと同巡フリテン（リーチ中なら永久フリテン）になるため、基本は即ロンが正解です。`,
+        askPrompt: `${tLabel}をロンすべきか教えてください`,
+      };
+    }
+    const isCall = cl.callAdvice?.recommend === 'CALL';
+    return {
+      tag: '鳴き判断',
+      tone: isCall ? 'good' : 'info',
+      title: `${tLabel}：${cl.callAdvice.label}`,
+      body: cl.callAdvice.reason,
+      askPrompt: `この${tLabel}は鳴くべきですか？スルーすべきですか？`,
+    };
+  }
+
+  if (!analysis || !analysis.bestCandidate) return null;
+
+  const best = analysis.bestCandidate;
+  const bestLabel = tileToShortLabel(best.discard);
+  const isOpen = Boolean((m4 && m4.meldCounts?.[0] > 0) || (analysis.currentBlocks?.fixedMelds || 0) > 0);
+  const isRiichiLocked = Boolean(context.isRiichi || m4?.riichiFlags?.[0]);
+  const seatWind = context.seatWind ?? m4?.seatWind ?? 27;
+  const roundWind = context.roundWind ?? m4?.roundWind ?? 27;
+  const doraId = context.doraIndicator !== undefined ? getDoraFromIndicator(context.doraIndicator) : -1;
+
+  // 2. ツモ和了完成 / 副露済み役なしアガリ形
+  if (analysis.isAgari) {
+    if (!m4 || m4.canTsumo) {
+      return {
+        tag: 'ツモ和了',
+        tone: 'good',
+        title: 'アガリ形が完成しました！',
+        body: '「ツモ和了」ボタンから和了を宣言できます。見逃さずにしっかりアガリを切りましょう。',
+        askPrompt: 'この手のアガリ役と点数のポイントを教えてください',
+      };
+    }
+    return {
+      tag: '役なし注意',
+      tone: 'danger',
+      title: '形は完成していますが「役なし」のためツモ和了できません',
+      body: `副露済みで役が付いていない状態です。${bestLabel}切りなどから、役牌・タンヤオ・混一色などアガリ役が成立する形へ組み替えましょう。`,
+      askPrompt: '役なしの状態からどうやって役を作れば良いですか？',
+    };
+  }
+
+  // 3. リーチ宣言済み（ツモ切り固定）
+  if (isRiichiLocked) {
+    const waits = m4?.waits || [];
+    const totalRem = waits.reduce((s, w) => s + w.remaining, 0);
+    const waitStr =
+      waits.length > 0
+        ? `待ちは ${waits.map((w) => `${tileToShortLabel(w.id)}(残${w.remaining})`).join('・')} の計${totalRem}枚です。`
+        : 'アガリ牌のツモを待ちましょう。';
+    const furitenStr = m4?.isFuriten ? ' ※現在フリテン中のためツモ和了のみ可能です。' : '';
+    return {
+      tag: 'リーチ中',
+      tone: m4?.isFuriten ? 'warn' : 'info',
+      title: 'リーチ宣言済み — ツモ切りで勝負を継続',
+      body: `手牌は変更できないため、一番右のツモ牌を切ります。${waitStr}${furitenStr}`,
+      askPrompt: '今のリーチの待ちと残り枚数の見方を教えてください',
+    };
+  }
+
+  // 4. 4人対局の押し引き・守備局面（相手リーチ・2副露警戒）
+  if (m4 && m4.threats && m4.threats.length > 0 && m4.pushFold) {
+    const pf = m4.pushFold;
+    const recLabel = tileToShortLabel(pf.recommendedDiscard);
+    const recSafe = m4.safetyMap?.get(pf.recommendedDiscard);
+    const safeDesc = recSafe ? `（安全度：${recSafe.label}）` : '';
+    if (pf.stance === 'BETAORI') {
+      return {
+        tag: '守備・ベタオリ',
+        tone: 'danger',
+        title: `放銃回避が最優先 — まずは ${recLabel}切り${safeDesc}`,
+        body: pf.summary.replace(/\*\*/g, ''),
+        askPrompt: `なぜ今は${recLabel}切りでベタオリすべきなのですか？`,
+      };
+    }
+    if (pf.stance === 'MAWASHI') {
+      return {
+        tag: '押し引き境界',
+        tone: 'warn',
+        title: `${pf.stanceLabel} — ${recLabel}切り${safeDesc}がバランス良好`,
+        body: pf.summary.replace(/\*\*/g, ''),
+        askPrompt: 'この局面で押す基準とオリる基準を詳しく教えてください',
+      };
+    }
+    return {
+      tag: '押し勝負',
+      tone: 'good',
+      title: `${pf.stanceLabel} — ${recLabel}切りで前へ`,
+      body: pf.summary.replace(/\*\*/g, ''),
+      askPrompt: '相手の攻撃に対してなぜここを押して良いのですか？',
+    };
+  }
+
+  // 5. テンパイ打牌局面
+  if (analysis.minShantenAfterDiscard === 0) {
+    if (best.ukeireCount === 0) {
+      return {
+        tag: '空テン注意',
+        tone: 'warn',
+        title: `${bestLabel}切りでテンパイですが「空テン（残り0枚）」です`,
+        body: '待ち牌がすべて見え切っているため、このままリーチしてもアガれません。ダマテンで待ち変えか流局テンパイ維持を狙いましょう。',
+        askPrompt: '空テンのときはどう立ち回るのが正解ですか？',
+      };
+    }
+    if (m4 && m4.riichiAdvice) {
+      return {
+        tag: 'テンパイ・リーチ判断',
+        tone: m4.riichiAdvice.recommend === 'RIICHI' ? 'good' : 'warn',
+        title: `${bestLabel}切りでテンパイ — ${m4.riichiAdvice.label}`,
+        body: `待ちは${best.waitQuality || 'テンパイ'}（残り${best.ukeireCount}枚）。${m4.riichiAdvice.reason}`,
+        askPrompt: 'ここはリーチとダマテンどちらが得ですか？',
+      };
+    }
+    const furitenNote = m4?.isFuriten ? ' ※フリテン状態のためロン不可（ツモのみ）です。' : '';
+    return {
+      tag: 'テンパイ',
+      tone: m4?.isFuriten ? 'warn' : 'good',
+      title: `${bestLabel}切りでテンパイ（${best.waitQuality || ''}・残り${best.ukeireCount}枚）`,
+      body: isOpen
+        ? `副露済みのためアガリ役が成立しているか確認しつつ、最速アガリを狙いましょう。${furitenNote}`
+        : `待ちの広さと質を意識しましょう。${best.yakuPotential.length > 0 ? `見込める要素：${best.yakuPotential.join('・')}。` : ''}${furitenNote}`,
+      askPrompt: `${bestLabel}切りでテンパイに取る理由を教えてください`,
+    };
+  }
+
+  // 6. 特殊役ルート（七対子 / 国士無双）
+  const isSpecialChiitoi =
+    best.shantenType === 'chiitoi' ||
+    (analysis.currentShantenDetail?.type === 'chiitoi' &&
+      analysis.currentShantenDetail.chiitoi < analysis.currentShantenDetail.standard);
+  const isSpecialKokushi =
+    best.shantenType === 'kokushi' ||
+    (analysis.currentShantenDetail?.type === 'kokushi' &&
+      analysis.currentShantenDetail.kokushi < analysis.currentShantenDetail.standard);
+
+  if (isSpecialChiitoi) {
+    return {
+      tag: '七対子ルート',
+      tone: 'info',
+      title: `対子が多い手牌 — ${bestLabel}切りで七対子を意識`,
+      body: `通常手より七対子の方が速い形です。5ブロックではなく「7つの対子」を目標に、重なりやすく出やすい字牌・端牌を残して${bestLabel}から整理しましょう（有効牌${best.ukeireCount}枚）。`,
+      askPrompt: '七対子を狙うときの残す牌の選び方を教えてください',
+    };
+  }
+  if (isSpecialKokushi) {
+    return {
+      tag: '国士無双ルート',
+      tone: 'info',
+      title: `么九牌が豊富 — ${bestLabel}切りで国士無双ルート`,
+      body: `1・9・字牌が多数集まっています。不要な中張牌（2〜8）や余剰牌の${bestLabel}から整理していきましょう。`,
+      askPrompt: '国士無双を狙うべきか通常手を見るべきか教えてください',
+    };
+  }
+
+  // 7. 通常の牌効率局面（1シャンテン / 6ブロック過多 / 4ブロック不足 / 5ブロック適正）
+  const blk = analysis.currentBlocks;
+  const kuikaeNote =
+    m4?.forbiddenDiscardIds && m4.forbiddenDiscardIds.size > 0
+      ? `（鳴き直後のため ${[...m4.forbiddenDiscardIds].map((id) => tileToShortLabel(id)).join('・')} は食い替え禁止）`
+      : '';
+  const openNote = isOpen ? '副露済みのためスピードと役確保を重視。' : '';
+
+  if (best.shanten === 1) {
+    const gwText = best.goodWaitRate !== null ? `・次巡良形率約${Math.round(best.goodWaitRate * 100)}%` : '';
+    return {
+      tag: '1シャンテン勝負所',
+      tone: 'good',
+      title: `${bestLabel}切りで広い1シャンテン（有効牌${best.ukeireKinds}種${best.ukeireCount}枚${gwText}）`,
+      body: `${openNote}1シャンテンは「受け入れ枚数」と「最終形が両面になる確率（良形率）」の両立が最も重要な局面です。${
+        best.yakuPotential.length > 0 ? `見込める要素：${best.yakuPotential.join('・')}。` : ''
+      }${kuikaeNote}`,
+      askPrompt: `1シャンテンのここでなぜ${bestLabel}切りが一番良いのですか？`,
+    };
+  }
+
+  if (blk.blockStatus === 'over') {
+    return {
+      tag: 'ブロック整理',
+      tone: 'warn',
+      title: `${blk.blockCount}ブロック過多 — ${bestLabel}切りで理想の5ブロックへ`,
+      body: `${openNote}ブロックが多すぎる（ターツオーバー）と受け入れが狭まります。最も弱いペンチャン・カンチャンや余剰牌の${bestLabel}から払って5ブロックに絞りましょう（有効牌${best.ukeireCount}枚）。${kuikaeNote}`,
+      askPrompt: '5ブロックで見るとどのブロックを落とすべきですか？',
+    };
+  }
+
+  if (blk.blockStatus === 'under') {
+    const isOtakaze =
+      isHonor(best.discard) && !isDragon(best.discard) && best.discard !== seatWind && best.discard !== roundWind;
+    const tileHint = isOtakaze
+      ? `${bestLabel}は役にならないオタ風のため最優先で整理できます。`
+      : isHonor(best.discard)
+      ? `${bestLabel}は順子を作れない字牌のため、数牌より先に切るのが効率的です。`
+      : isTerminal(best.discard)
+      ? `端牌の${bestLabel}は両面ターツを作りにくいため、中央の3〜7を残して先に切ります。`
+      : `くっつきやすい中央の数牌（3〜7）を残して5つ目のブロックを作りましょう。`;
+    return {
+      tag: '孤立牌処理',
+      tone: 'info',
+      title: `${blk.blockCount}ブロック不足 — 中央数牌を残し ${bestLabel}切り`,
+      body: `${openNote}${tileHint}（有効牌${best.ukeireKinds}種${best.ukeireCount}枚${
+        doraId >= 0 && best.doraCountAfter > 0 ? `・ドラ${best.doraCountAfter}枚` : ''
+      }）${kuikaeNote}`,
+      askPrompt: `ブロック不足のここで${bestLabel}を切る理由を教えてください`,
+    };
+  }
+
+  // ちょうど5ブロック適正
+  return {
+    tag: '5ブロック適正',
+    tone: 'info',
+    title: `きれいな5ブロック — 余剰牌の ${bestLabel}切り（有効牌${best.ukeireCount}枚）`,
+    body: `${openNote}手牌が理想の5ブロックに整っています。孤立した余剰牌の${bestLabel}を払って受け入れを最大化しましょう。${
+      best.yakuPotential.length > 0 ? `狙える要素：${best.yakuPotential.join('・')}。` : ''
+    }${kuikaeNote}`,
+    askPrompt: `5ブロックで見ると、なぜ${bestLabel}が余剰牌なのですか？`,
+  };
+}
+
+/**
+ * 1局終了時（牌譜の振り返り）の「先生の総評ワンポイントアドバイス」を生成
+ * @param {object} params
+ *   - mode: 'solo' | 'match4'
+ *   - solo: { discards, status, turn, winEval }
+ *   - match4: { roundResult, players, scores, roundHistory }
+ */
+export function generateRoundSummaryAdvice(params) {
+  if (params.mode === 'solo') {
+    const { discards = [], status, turn, winEval } = params;
+    if (discards.length === 0) return null;
+
+    let bestHits = 0;
+    let worstTurn = null;
+    let worstLoss = 0;
+    for (const d of discards) {
+      if (d.chosenCandidate.grade === 'best') bestHits++;
+      const loss = d.chosenCandidate.isShantenBack
+        ? 99
+        : d.bestCandidate.ukeireCount - d.chosenCandidate.ukeireCount;
+      if (loss > worstLoss) {
+        worstLoss = loss;
+        worstTurn = d;
+      }
+    }
+    const bestRate = Math.round((bestHits / discards.length) * 100);
+
+    if (worstTurn && (worstTurn.chosenCandidate.isShantenBack || worstLoss >= 3)) {
+      const wChosen = tileToShortLabel(worstTurn.tile.id, worstTurn.tile.isRed);
+      const wBest = tileToShortLabel(worstTurn.bestCandidate.discard);
+      const detail = worstTurn.chosenCandidate.isShantenBack
+        ? `シャンテン戻し（最善は ${wBest}切り）`
+        : `有効牌 ${worstLoss}枚ロス（最善は ${wBest}切り ${worstTurn.bestCandidate.ukeireCount}枚）`;
+      return {
+        tag: '局の牌譜振り返り',
+        tone: status === 'won' ? 'info' : 'warn',
+        title: `最善打牌率 ${bestRate}% — 一番の見直しポイントは ${worstTurn.turn}巡目（${wChosen}切り）`,
+        body: `${worstTurn.turn}巡目の ${wChosen}切り が ${detail} でした。河の ${worstTurn.turn}巡目の牌をクリックすると当時の14枚を再現して復習できます。`,
+        reviewIndex: discards.indexOf(worstTurn),
+      };
+    }
+
+    return {
+      tag: '局の牌譜振り返り',
+      tone: 'good',
+      title: `最善打牌率 ${bestRate}% — 大きなロスのない安定した手順でした！`,
+      body:
+        status === 'won' && winEval
+          ? `${turn}巡目で ${winEval.points.text} のツモ和了。ブロック整理と孤立牌処理がしっかり噛み合っています。`
+          : '今回は流局でしたが、牌効率面で大きなミスはありませんでした。期待値の高い手順を続ければ長期的に必ずアガリ率が上がります。',
+      reviewIndex: null,
+    };
+  }
+
+  // 4人対局（match4）の局終了総評
+  if (params.mode === 'match4') {
+    const { roundResult, players, roundDiscards = [] } = params;
+    if (!roundResult) return null;
+
+    // この局で最も大きかった牌効率/守備ミスを抽出
+    let notableMiss = null;
+    for (const rec of roundDiscards) {
+      if (rec.isDefenseMiss) {
+        notableMiss = rec;
+        break;
+      }
+      if (!notableMiss && (rec.isShantenBack || rec.ukeireLoss >= 5)) {
+        notableMiss = rec;
+      }
+    }
+    const missNote = notableMiss
+      ? notableMiss.isDefenseMiss
+        ? ` なお ${notableMiss.turn}巡目に危険牌（${tileToShortLabel(notableMiss.tileId)}）を切った場面は、最安全の ${tileToShortLabel(notableMiss.recommendedId)} 切りでリスクを抑えられました。`
+        : ` なお ${notableMiss.turn}巡目の ${tileToShortLabel(notableMiss.tileId)}切り は、${tileToShortLabel(notableMiss.recommendedId)}切り にすると受け入れが広くなりました。`
+      : '';
+
+    if (roundResult.type === 'draw') {
+      const playerTenpai = roundResult.tenpaiSeats.includes(0);
+      return {
+        tag: '局の牌譜振り返り',
+        tone: playerTenpai ? 'good' : 'info',
+        title: playerTenpai
+          ? 'テンパイ流局でしっかり点棒をキープ！'
+          : 'ノーテン流局 — 放銃を避けつつ次局へ切り替えましょう',
+        body:
+          (playerTenpai
+            ? '終盤まで形を維持してノーテン罰符を受け取れたのは好判断です。'
+            : '相手の攻撃に無理に押し返して放銃するより、ノーテンで3,000点以内に抑える方が長期的にプラスになる場面が多いです。') +
+          missNote,
+      };
+    }
+
+    if (roundResult.winnerSeat === 0) {
+      const yakuStr = roundResult.winEval.yaku.slice(0, 3).map((y) => y.name).join('・');
+      return {
+        tag: '局の牌譜振り返り',
+        tone: 'good',
+        title: `ナイス和了！（${yakuStr}・${roundResult.winEval.points.text}）`,
+        body:
+          (roundResult.type === 'tsumo'
+            ? '自分の手順でしっかりツモ和了までまとめ切れました。'
+            : `${players[roundResult.loserSeat].name}から的確にロン和了を決めました。`) + missNote,
+      };
+    }
+
+    if (roundResult.type === 'ron' && roundResult.loserSeat === 0) {
+      const winner = players[roundResult.winnerSeat];
+      const wasRiichi = winner.isRiichi;
+      return {
+        tag: '局の牌譜振り返り',
+        tone: 'danger',
+        title: `${winner.name}へ放銃 — 危険牌の押し引きを振り返りましょう`,
+        body:
+          (wasRiichi
+            ? '相手がリーチしているときは「自分が良形テンパイか高打点か」を基準にし、2シャンテン以下なら現物・字牌・壁から完全ベタオリするのが放銃率を下げる一番の近道です。'
+            : '副露（仕掛け）相手でも2副露以上はテンパイの可能性が高くなります。ドラや無筋を切る前に安全度を確認する癖をつけましょう。') +
+          missNote,
+      };
+    }
+
+    return {
+      tag: '局の牌譜振り返り',
+      tone: 'info',
+      title: `${players[roundResult.winnerSeat].name}のアガリで終局（放銃回避）`,
+      body:
+        '他家のアガリでしたが、自分が放銃しなかった点はプラスです。麻雀では「アガれない局を失点最小限でやり過ごす」ことが順位安定の鍵になります。' +
+        missNote,
+    };
+  }
+
+  return null;
 }

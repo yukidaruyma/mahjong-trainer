@@ -13,6 +13,7 @@ import {
 } from '../engine/tiles.js';
 import { analyzeHand14 } from '../engine/efficiency.js';
 import { evaluateWinningHand } from '../engine/scoring.js';
+import { generateOnePointAdvice, generateRoundSummaryAdvice } from '../coach/coach.js';
 import { renderTileButtonHtml, renderTileSvg } from './tileSvg.js';
 
 const MAX_TURNS = 18;
@@ -221,6 +222,7 @@ export class SoloTrainer {
         }
       : null;
 
+    const tsumoTile = handTiles.find((t) => t.uid === (reviewItem ? reviewItem.tsumoUidSnapshot : this.tsumoUid));
     this.onCoachContextUpdate({
       source: 'solo',
       label,
@@ -230,6 +232,10 @@ export class SoloTrainer {
         handTiles,
         doraIndicator: this.doraIndicator.id,
         turn,
+        isRiichi: reviewItem ? reviewItem.wasRiichiBefore : this.isRiichi,
+        tsumoTileId: tsumoTile ? tsumoTile.id : null,
+        seatWind: this.isDealer ? 27 : 28,
+        roundWind: 27,
         lastDiscard: lastDiscardPayload,
       },
       announce,
@@ -498,6 +504,70 @@ export class SoloTrainer {
           ${statusBadge}
         </div>
         <div class="block-viz-groups">${groupsHtml}</div>
+      </div>
+    `;
+  }
+
+  renderOnePointCard(activeAnalysis, activeHand, isReview) {
+    // 局終了時は「この局の牌譜振り返りワンポイント」を表示
+    if (this.status !== 'playing' && !isReview) {
+      const sum = generateRoundSummaryAdvice({
+        mode: 'solo',
+        discards: this.discards,
+        status: this.status,
+        turn: this.turn,
+        winEval: this.winEval,
+      });
+      if (!sum) return '';
+      return `
+        <div class="onepoint-card is-${sum.tone}">
+          <div class="flex-between">
+            <div>
+              <div class="onepoint-head">
+                <span class="onepoint-badge">先生のワンポイント</span>
+                <span class="onepoint-tag">${sum.tag}</span>
+              </div>
+              <div class="onepoint-title">${sum.title}</div>
+              <div class="onepoint-body">${sum.body}</div>
+            </div>
+            ${
+              sum.reviewIndex !== null && sum.reviewIndex >= 0
+                ? `<button type="button" class="btn btn-primary btn-xs" data-review-idx="${sum.reviewIndex}">その巡目を再現</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    // ガイドOFF（実戦採点モード）では打牌前のネタバレを避けるため非表示（振り返り中は表示）
+    if (!this.guideMode && !isReview) return '';
+
+    const reviewItem = isReview ? this.discards[this.reviewIndex] : null;
+    const tip = generateOnePointAdvice(activeAnalysis, {
+      handTiles: activeHand,
+      doraIndicator: this.doraIndicator.id,
+      turn: reviewItem ? reviewItem.turn : this.turn,
+      isRiichi: reviewItem ? reviewItem.wasRiichiBefore : this.isRiichi,
+      seatWind: this.isDealer ? 27 : 28,
+      roundWind: 27,
+    });
+    if (!tip) return '';
+    this._lastOnePointAsk = tip.askPrompt;
+
+    return `
+      <div class="onepoint-card is-${tip.tone}">
+        <div class="flex-between">
+          <div>
+            <div class="onepoint-head">
+              <span class="onepoint-badge">先生のワンポイント${isReview ? `（${reviewItem.turn}巡目）` : ''}</span>
+              <span class="onepoint-tag">${tip.tag}</span>
+            </div>
+            <div class="onepoint-title">${tip.title}</div>
+            <div class="onepoint-body">${tip.body}</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-xs" data-solo-ask-onepoint>詳しく聞く</button>
+        </div>
       </div>
     `;
   }
@@ -812,6 +882,9 @@ export class SoloTrainer {
         </div>
       </div>
 
+      <!-- 先生のワンポイントアドバイス -->
+      ${this.renderOnePointCard(activeAnalysis, activeHand, isReview)}
+
       <!-- 1つ前の打牌評価カード -->
       ${this.renderPrevDiscardCard()}
 
@@ -982,6 +1055,18 @@ export class SoloTrainer {
           false,
           true,
           `1つ前に切った${last.turn}巡目の${tLabel}切りを評価してください。良かった点や、もっと良い打牌があれば理由も教えてください。`
+        );
+      });
+    }
+
+    const askOnePointBtn = this.container.querySelector('[data-solo-ask-onepoint]');
+    if (askOnePointBtn) {
+      askOnePointBtn.addEventListener('click', () => {
+        this.pushCoachContext(
+          this.reviewIndex !== null ? this.discards[this.reviewIndex].tile.id : null,
+          false,
+          true,
+          this._lastOnePointAsk || 'この局面のポイントを詳しく教えてください'
         );
       });
     }

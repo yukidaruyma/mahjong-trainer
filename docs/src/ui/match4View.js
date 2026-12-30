@@ -4,6 +4,7 @@
 
 import { Match4Engine } from '../engine/match4.js';
 import { tileToShortLabel } from '../engine/tiles.js';
+import { generateOnePointAdvice, generateRoundSummaryAdvice } from '../coach/coach.js';
 import { renderTileButtonHtml, renderTileSvg } from './tileSvg.js';
 
 const SHANTEN_LABEL = (sh) => {
@@ -33,6 +34,7 @@ export class Match4View {
 
     this.game = new Match4Engine({ totalRounds: 4 });
     this.lastPlayerDiscard = null;
+    this.roundDiscards = [];
     this.showPrevDetail = false;
     this.render();
   }
@@ -72,14 +74,23 @@ export class Match4View {
 
   buildMatch4CoachPayload() {
     const g = this.game;
+    const p = g.players[0];
     const threats = g.getThreatsFor(0);
+    const drawnTile = p.hand.find((t) => t.uid === p.lastDrawnUid);
     return {
       roundTitle: g.getRoundTitle(),
       wallRemaining: g.wall.length,
       scores: g.scores,
-      playerNames: g.players.map((p) => p.name),
-      riichiFlags: g.players.map((p) => p.isRiichi),
-      meldCounts: g.players.map((p) => p.openMelds.length),
+      playerNames: g.players.map((x) => x.name),
+      riichiFlags: g.players.map((x) => x.isRiichi),
+      meldCounts: g.players.map((x) => x.openMelds.length),
+      openMelds: p.openMelds,
+      forbiddenDiscardIds: p.justCalled ? new Set(p.forbiddenDiscardIds) : new Set(),
+      isFuriten: g.isSeatFuriten(0),
+      tsumoTileId: drawnTile ? drawnTile.id : null,
+      seatWind: p.seatWind,
+      roundWind: g.roundWind,
+      waits: g.getWaitDetailsForSeat(0),
       threats,
       safetyMap: g.playerSafetyMap || new Map(),
       pushFold: g.playerPushFold,
@@ -104,6 +115,9 @@ export class Match4View {
         handTiles: p.hand,
         doraIndicator: g.doraIndicator.id,
         turn: g.turnNumber,
+        isRiichi: p.isRiichi,
+        seatWind: p.seatWind,
+        roundWind: g.roundWind,
         match4: this.buildMatch4CoachPayload(),
         lastDiscard: this.lastPlayerDiscard,
       },
@@ -111,6 +125,63 @@ export class Match4View {
       openDrawer,
       autoAsk,
     });
+  }
+
+  renderOnePointCard() {
+    const g = this.game;
+    const p = g.players[0];
+
+    // 局終了時は「この局の牌譜振り返りワンポイント」を表示（ガイドOFFでも表示）
+    if (g.phase === 'round_over' && g.roundResult) {
+      const sum = generateRoundSummaryAdvice({
+        mode: 'match4',
+        roundResult: g.roundResult,
+        players: g.players,
+        roundDiscards: this.roundDiscards,
+      });
+      if (!sum) return '';
+      return `
+        <div class="onepoint-card is-${sum.tone}">
+          <div class="onepoint-head">
+            <span class="onepoint-badge">先生のワンポイント</span>
+            <span class="onepoint-tag">${sum.tag}</span>
+          </div>
+          <div class="onepoint-title">${sum.title}</div>
+          <div class="onepoint-body">${sum.body}</div>
+        </div>
+      `;
+    }
+
+    if (!this.guideMode) return '';
+    if (g.phase !== 'player_turn' && g.phase !== 'call_prompt') return '';
+
+    const tip = generateOnePointAdvice(g.playerAnalysis, {
+      handTiles: p.hand,
+      doraIndicator: g.doraIndicator.id,
+      turn: g.turnNumber,
+      isRiichi: p.isRiichi,
+      seatWind: p.seatWind,
+      roundWind: g.roundWind,
+      match4: this.buildMatch4CoachPayload(),
+    });
+    if (!tip) return '';
+    this._lastOnePointAsk = tip.askPrompt;
+
+    return `
+      <div class="onepoint-card is-${tip.tone}">
+        <div class="flex-between">
+          <div>
+            <div class="onepoint-head">
+              <span class="onepoint-badge">先生のワンポイント（${g.getRoundTitle()} ${g.turnNumber}巡目）</span>
+              <span class="onepoint-tag">${tip.tag}</span>
+            </div>
+            <div class="onepoint-title">${tip.title}</div>
+            <div class="onepoint-body">${tip.body}</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-xs" data-m4-ask-onepoint>詳しく聞く</button>
+        </div>
+      </div>
+    `;
   }
 
   renderPrevDiscardCard() {
@@ -390,7 +461,14 @@ export class Match4View {
       if (g.playerCanTsumo) {
         btns.push('<button type="button" class="btn btn-gold" data-m4-tsumo>ツモ和了</button>');
       }
-      if (!p.isRiichi && p.openMelds.length === 0 && g.scores[0] >= 1000 && g.playerAnalysis?.minShantenAfterDiscard === 0 && !g.playerCanTsumo) {
+      if (
+        !p.isRiichi &&
+        p.openMelds.length === 0 &&
+        g.scores[0] >= 1000 &&
+        g.wall.length >= 4 &&
+        g.playerAnalysis?.minShantenAfterDiscard === 0 &&
+        !g.playerCanTsumo
+      ) {
         btns.push(
           `<button type="button" class="btn ${g.riichiArmed ? 'btn-gold' : 'btn-danger'} btn-sm" data-m4-riichi>
             ${g.riichiArmed ? 'リーチ宣言中（テンパイ牌を選択 / 取消）' : 'リーチ宣言'}
@@ -661,6 +739,8 @@ export class Match4View {
         ${this.renderPlayerArea()}
       </div>
 
+      ${this.renderOnePointCard()}
+
       ${this.renderPrevDiscardCard()}
 
       ${
@@ -686,6 +766,22 @@ export class Match4View {
       this.selectedIndex = null;
       if (this.game.playerDiscard(idx)) {
         if (snapTile && snapAnalysis) {
+          const chosenCand = snapAnalysis.candidates.find((c) => c.discard === snapTile.id);
+          const pf = snapMatch4.threats?.length > 0 ? snapMatch4.pushFold : null;
+          const chosenSafe = pf ? snapMatch4.safetyMap?.get(snapTile.id) : null;
+          const isDefenseMiss = Boolean(
+            pf && pf.stance === 'BETAORI' && chosenSafe && chosenSafe.score < 70 && snapTile.id !== pf.recommendedDiscard
+          );
+          if (!p.isRiichi && chosenCand) {
+            this.roundDiscards.push({
+              turn: snapTurn,
+              tileId: snapTile.id,
+              recommendedId: pf ? pf.recommendedDiscard : snapAnalysis.bestCandidate.discard,
+              ukeireLoss: chosenCand.ukeireLoss ?? 0,
+              isShantenBack: Boolean(chosenCand.isShantenBack),
+              isDefenseMiss,
+            });
+          }
           this.lastPlayerDiscard = {
             turn: snapTurn,
             tileId: snapTile.id,
@@ -775,6 +871,7 @@ export class Match4View {
     this.container.querySelectorAll('[data-m4-next-round]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.lastPlayerDiscard = null;
+        this.roundDiscards = [];
         this.showPrevDetail = false;
         this.game.advanceNextRound();
         this.render();
@@ -787,6 +884,7 @@ export class Match4View {
       btn.addEventListener('click', () => {
         this.clearCpuTimer();
         this.lastPlayerDiscard = null;
+        this.roundDiscards = [];
         this.showPrevDetail = false;
         this.game.resetMatch();
         this.render();
@@ -828,6 +926,17 @@ export class Match4View {
     if (speedSel) {
       speedSel.addEventListener('change', (e) => {
         this.speed = e.target.value;
+      });
+    }
+
+    const askOnePoint = this.container.querySelector('[data-m4-ask-onepoint]');
+    if (askOnePoint) {
+      askOnePoint.addEventListener('click', () => {
+        this.pushCoachContext(
+          false,
+          true,
+          this._lastOnePointAsk || 'この局面のポイントを詳しく教えてください'
+        );
       });
     }
 
