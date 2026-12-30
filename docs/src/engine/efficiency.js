@@ -400,14 +400,24 @@ export function evaluateYakuPotential(counts13, options = {}) {
  */
 function evaluateLookahead(counts13, ukeireTiles, totalVisible, shantenAfter, fixedMelds) {
   if (shantenAfter === 0) {
-    // すでにテンパイ：待ち枚数と良形かどうかを判定
+    // すでにテンパイ：待ち枚数と良形かどうかを厳密判定（シャンポン4枚や残り4枚以下の枯れ待ちは良形扱いしない）
     const waitCount = ukeireTiles.reduce((sum, u) => sum + u.remaining, 0);
     const waitKinds = ukeireTiles.filter((u) => u.remaining > 0).length;
-    const isGoodWait = waitKinds >= 2 || waitCount >= 6;
+    const isGoodWait = (waitKinds >= 2 && waitCount >= 5) || waitCount >= 6;
+    const waitQuality =
+      waitCount === 0
+        ? '空テン'
+        : waitKinds >= 3 && waitCount >= 6
+        ? '多面張'
+        : waitKinds >= 2 && waitCount >= 5
+        ? '良形(両面等)'
+        : waitKinds >= 2
+        ? 'シャンポン/薄め待ち'
+        : '愚形(単騎/カン/ペン等)';
     return {
       goodWaitRate: isGoodWait ? 1 : 0,
       avgNextUkeire: waitCount,
-      waitQuality: waitKinds >= 3 ? '多面張' : waitKinds === 2 && waitCount >= 5 ? '良形(両面等)' : waitCount === 0 ? '空テン' : '愚形(単騎/カン/ペン等)',
+      waitQuality,
     };
   }
 
@@ -449,7 +459,7 @@ function evaluateLookahead(counts13, ukeireTiles, totalVisible, shantenAfter, fi
         }
         if (nextCnt > bestNextWait) {
           bestNextWait = nextCnt;
-          bestIsGood = nextKinds >= 2 || nextCnt >= 6;
+          bestIsGood = (nextKinds >= 2 && nextCnt >= 5) || nextCnt >= 6;
         }
       }
       counts13[d]++;

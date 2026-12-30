@@ -286,7 +286,10 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
 
   // 押し引きスコア計算（プラスなら押し寄り、マイナスならオリ寄り）
   const sh = best.shanten;
-  const isGoodWait = best.shanten === 0 ? (best.ukeireKinds >= 2 || best.ukeireCount >= 6) : (best.goodWaitRate ?? 0) >= 0.55;
+  const isGoodWait =
+    best.shanten === 0
+      ? (best.ukeireKinds >= 2 && best.ukeireCount >= 5) || best.ukeireCount >= 6
+      : (best.goodWaitRate ?? 0) >= 0.55;
   const highValue = doraCount >= 2 || isDealer || (doraCount >= 1 && best.yakuPotential.length >= 2);
 
   let stance = 'BETAORI';
@@ -389,7 +392,8 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
     isDealer = false,
     isFuriten = false,
   } = opts;
-  const isGoodWait = bestCandidate.ukeireKinds >= 2 || bestCandidate.ukeireCount >= 6;
+  const isGoodWait =
+    (bestCandidate.ukeireKinds >= 2 && bestCandidate.ukeireCount >= 5) || bestCandidate.ukeireCount >= 6;
 
   // 0. 空テン（残り待ち牌0枚）は絶対リーチ非推奨
   if (bestCandidate.ukeireCount === 0) {

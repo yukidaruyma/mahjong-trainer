@@ -288,6 +288,25 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
     match4: { meldCounts: [0, 0, 0, 0], riichiFlags: [false, false, false, false], isFuriten: false, willBeFuriten: true, threats: [], safetyMap: new Map() },
   });
   assert.ok(tipWillFuri.body.includes('フリテン') || tipWillFuri.tag.includes('フリテン'), '切るとフリテンになることを事前警告すべき');
+
+  // 17. シャンポン(最大4枚)や残り2枚の枯れ待ちを「良形テンパイ」と誤判定しないこと
+  const shanponHand = parseHandString('234m456p678s55p99s1z');
+  const shanponAna = analyzeHand14(shanponHand.counts);
+  assert.equal(shanponAna.bestCandidate.goodWaitRate, 0, 'シャンポン4枚待ちは良形(goodWaitRate=1)ではない');
+  const oppDealer = { name: '親CPU', isRiichi: true, isDealer: true, seatWind: 27, genbutsuSet: new Set([27]), openMelds: [] };
+  const shanponSf = evaluateHandSafety([...new Set(shanponHand.ids)], [oppDealer], emptyCounts());
+  const shanponPf = evaluatePushFold(shanponAna, [oppDealer], shanponSf, { doraCount: 0, turn: 10 });
+  assert.equal(shanponPf.summary.includes('良形テンパイ'), false, `シャンポン4枚待ちを良形テンパイと言ってはいけない: ${shanponPf.summary}`);
+
+  const thinHand = parseHandString('234m456p678s45m99s1z');
+  const thinVis = emptyCounts();
+  thinVis[2] = 3; // 3m残1
+  thinVis[5] = 3; // 6m残1 (計2枚)
+  const thinAna = analyzeHand14(thinHand.counts, { externalVisible: thinVis });
+  assert.equal(thinAna.bestCandidate.goodWaitRate, 0, '残り2枚の枯れ待ちは良形扱いしないこと');
+  const thinSf = evaluateHandSafety([...new Set(thinHand.ids)], [oppDealer], thinVis);
+  const thinPf = evaluatePushFold(thinAna, [oppDealer], thinSf, { doraCount: 0, turn: 12 });
+  assert.equal(thinPf.summary.includes('良形テンパイ'), false, `残り2枚の待ちを良形テンパイと言ってはいけない: ${thinPf.summary}`);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

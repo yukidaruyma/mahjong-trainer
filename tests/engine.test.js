@@ -188,6 +188,11 @@ test('data: 何切る問題全30問・有効牌ドリル6問・点数クイズ6�
       doraCount: q.doraCount,
     });
     assert.equal(ev.isValid, true, `${q.id} が有効なアガリであること`);
+    const expectedOpt = q.options[q.answerIdx];
+    assert.ok(
+      expectedOpt.includes(ev.points.text),
+      `${q.id} の正解選択肢("${expectedOpt}")が厳密点数("${ev.points.text}" / ${ev.han}翻${ev.fu}符)と完全一致すること`
+    );
   }
 });
 
