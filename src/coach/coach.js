@@ -62,8 +62,8 @@ export function detectMentionedTiles(question) {
     if (id >= 0 && id < 34 && !found.includes(id)) found.push(id);
   };
 
-  // 1. MPSZ表記 (例: 3p, 5m, 7s, 1z)
-  const codeRe = /([1-9])([mps])|([1-7])z/gi;
+  // 1. MPSZ表記 (例: 3p, 5m, 0p赤5筒, 7s, 1z)
+  const codeRe = /([0-9])([mps])|([1-7])z/gi;
   let m;
   while ((m = codeRe.exec(q)) !== null) {
     const parsed = parseHandString(m[0]);
@@ -153,9 +153,14 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
 
   const lines = [];
   const ukeDiff = refCand.ukeireCount - targetCand.ukeireCount;
+  const isWorseShanten = targetCand.shanten > refCand.shanten;
 
   // 結論ファースト（会話調）
-  if (targetCand.isShantenBack) {
+  if (targetCand.isOpenNoYaku && !refCand.isOpenNoYaku) {
+    lines.push(
+      `**${tLabel}** を切ると副露済みの状態で **アガリ役が一切なくなる（役なしテンパイ）** ため、アガれなくなってしまうのが最大の理由です！（**${rLabel}切り** ならアガリ役が成立します）`
+    );
+  } else if (isWorseShanten) {
     lines.push(
       `**${tLabel}** を切るとシャンテン数が **${SHANTEN_LABEL(refCand.shanten)} → ${SHANTEN_LABEL(targetCand.shanten)}** に戻ってしまうのが一番の理由です！`
     );
@@ -177,7 +182,7 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
   const reasons = [];
 
   // 1. 具体的にどの有効牌が消えるか（差分計算！）
-  if (!targetCand.isShantenBack) {
+  if (!isWorseShanten) {
     const targetMap = new Map(targetCand.ukeireTiles.filter((u) => u.remaining > 0).map((u) => [u.id, u.remaining]));
     const refMap = new Map(refCand.ukeireTiles.filter((u) => u.remaining > 0).map((u) => [u.id, u.remaining]));
 
@@ -287,10 +292,10 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
     ].join('\n');
   }
 
-  // すでにリーチ宣言済み（ツモ切り固定）
+  // すでにリーチ宣言済み（ツモ切り固定：現在局面でも過去の振り返りでも強制打牌として正確に説明）
   const isRiichiLocked = Boolean(context.isRiichi || m4?.riichiFlags?.[0]);
-  if (isRiichiLocked && chosenDiscardId === null) {
-    const tsumoId = context.tsumoTileId ?? m4?.tsumoTileId ?? null;
+  if (isRiichiLocked) {
+    const tsumoId = context.tsumoTileId ?? m4?.tsumoTileId ?? chosenDiscardId ?? null;
     const waits = m4?.waits || [];
     const waitText =
       waits.length > 0
@@ -299,7 +304,9 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
     const furitenNote = m4?.isFuriten
       ? '\n・※現在フリテン状態のため他家からはロンできません（ツモ和了のみ可能）。'
       : '';
-    return `**【リーチ中：ツモ切りのみ】**\nすでにリーチ宣言済みのため手牌は変えられず、**ツモ切り${tsumoId !== null ? `（${tileToShortLabel(tsumoId)}）` : '（一番右の牌）'}** のみ可能です。アガリ牌のツモ・出アガリを待ちましょう。${waitText}${furitenNote}`;
+    return chosenDiscardId !== null
+      ? `**【リーチ中の強制ツモ切り】**\nこの巡目はすでにリーチ宣言済みだったため、手牌は変更できず **ツモ切り${tsumoId !== null ? `（${tileToShortLabel(tsumoId)}）` : ''}** のみ可能でした（打牌評価の対象外です）。${waitText}${furitenNote}`
+      : `**【リーチ中：ツモ切りのみ】**\nすでにリーチ宣言済みのため手牌は変えられず、**ツモ切り${tsumoId !== null ? `（${tileToShortLabel(tsumoId)}）` : '（一番右の牌）'}** のみ可能です。アガリ牌のツモ・出アガリを待ちましょう。${waitText}${furitenNote}`;
   }
 
   if (m4 && m4.threats && m4.threats.length > 0 && m4.pushFold) {
@@ -794,8 +801,11 @@ const MAHJONG_GLOSSARY = [
  */
 function answerGlossaryQuestion(question, context = {}) {
   const q = (question || '').trim();
-  // 「5ブロックで見ると？」「この手のブロックは？」のように現在局面の解析を求める質問は用語辞典に吸わせない
-  if (/(で見ると|どうなる|今の|この手|分解|構成|すべき|切)/.test(q) && !/(とは|ってなに|って何|の意味)/.test(q)) {
+  // 現在局面の解析を求める質問（「5ブロックで見ると？」「有効牌（嬉しいツモ）を教えて」等）は用語辞典に吸わせない
+  if (
+    /(で見ると|どうなる|今の|この手|分解|構成|すべき|切|有効牌|受け入れ|嬉しいツモ|候補|比較|おすすめ|一番安全)/.test(q) &&
+    !/(とは|ってなに|って何|の意味)/.test(q)
+  ) {
     return null;
   }
   const isDefinitionQuery = /(とは|って|意味|なに|何\??$|何ですか|教えて|解説|わからな|分からな|知らない)/.test(q);
@@ -1123,6 +1133,21 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 8. 有効牌・嬉しいツモ
   if (/(有効牌|受け入れ|ツモ|つも|引|待ち|嬉しい)/.test(q)) {
+    if (isRiichiLocked) {
+      const waits = m4?.waits || [];
+      if (waits.length > 0) {
+        const totalRem = waits.reduce((s, w) => s + w.remaining, 0);
+        return `**現在のリーチ待ち牌（計 ${totalRem}枚）**\n\n・${waits
+          .map((w) => `**${tileToShortLabel(w.id)}**（残り${w.remaining}枚）`)
+          .join('、')}\n\nすでにリーチ宣言済みのため、このアガリ牌を引く（または他家から出る）のを待ちます。`;
+      }
+      const tsumoId = context.tsumoTileId ?? m4?.tsumoTileId ?? null;
+      const tsumoCand = tsumoId !== null ? analysis.candidates.find((c) => c.discard === tsumoId) : null;
+      if (tsumoCand) {
+        return `**現在のリーチ待ち牌（${tsumoCand.ukeireKinds}種 ${tsumoCand.ukeireCount}枚）**\n\n・${formatUkeireSummary(tsumoCand.ukeireTiles, 12)}\n\nすでにリーチ宣言済みのため、ツモ切りでアガリ牌を待ちます。`;
+      }
+      return 'すでにリーチ宣言済みのため手牌は変更できません。ツモ切りでアガリ牌を待ちましょう。';
+    }
     const top3 = analysis.candidates.slice(0, 3);
     const rows = top3.map((c, idx) => {
       const waitInfo = c.goodWaitRate !== null ? ` ／ 良形率${Math.round(c.goodWaitRate * 100)}%` : '';
@@ -1148,6 +1173,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 10. 候補比較
   if (/(候補|比較|他|違い|ランキング|一覧)/.test(q)) {
+    if (isRiichiLocked) {
+      return 'すでにリーチ宣言済みのため、ツモ切り（一番右の牌）以外の打牌候補は選べません。このままアガリ牌を待ちましょう。';
+    }
     const top5 = analysis.candidates.slice(0, 5);
     const lines = top5.map((c, i) => {
       const gw = c.goodWaitRate !== null ? ` / 良形率${Math.round(c.goodWaitRate * 100)}%` : '';

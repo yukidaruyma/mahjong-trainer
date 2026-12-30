@@ -525,6 +525,10 @@ export class Match4Engine {
             ? `◎ ${tileToShortLabel(tile.id)}切りは最善手！（有効牌 ${chosenCand.ukeireCount}枚）`
             : `${chosenCand.gradeLabel}（${tileToShortLabel(tile.id)}切り：${chosenCand.ukeireCount}枚 ／ 推奨：${tileToShortLabel(best.discard)}切り ${best.ukeireCount}枚）`,
       };
+    } else if (p.isRiichi) {
+      // リーチ中にツモ和了を見逃してツモ切りした場合は永久フリテン
+      if (this.playerCanTsumo) p.riichiFuriten = true;
+      this.lastTurnFeedback = null;
     }
 
     const declaringRiichi = this.riichiArmed;
@@ -753,6 +757,7 @@ export class Match4Engine {
       calledTileId: calledTile.id,
     });
     p.justCalled = true;
+    p.tempFuriten = false; // 鳴きによる自分の打牌番で同巡フリテン解消
     p.forbiddenDiscardIds = this.computeForbiddenIdsForCall(callOpt);
     p.lastDrawnUid = null;
     this.currentSeat = seat;

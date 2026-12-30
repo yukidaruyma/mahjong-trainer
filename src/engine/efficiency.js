@@ -652,6 +652,9 @@ export function analyzeHand14(counts14, options = {}) {
     if (c.isShantenBack) {
       c.grade = 'back'; // シャンテン戻し
       c.gradeLabel = 'シャンテン戻し';
+    } else if (c.isOpenNoYaku && !best.isOpenNoYaku) {
+      c.grade = 'miss';
+      c.gradeLabel = '役なし ✕';
     } else if (i === 0 || (c.ukeireCount === best.ukeireCount && best.compositeScore - c.compositeScore < 2.5)) {
       c.grade = 'best';
       c.gradeLabel = '最善手 ◎';

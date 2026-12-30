@@ -234,9 +234,19 @@ export function evaluateHandSafety(uniqueTileIds, threats, visibleCounts, opts =
     let worst = null;
     for (const opp of threats) {
       const ev = evaluateTileSafetyAgainst(id, opp, visibleCounts, opts);
-      // リーチ者より非リーチ仕掛け者（2副露）は脅威度を少し緩める
+      // リーチ者より非リーチ仕掛け者（2副露）は脅威度を少し緩め、tierもスコアに合わせて同期
       const adjustedScore = opp.isRiichi ? ev.score : Math.min(100, ev.score + 18);
-      const item = { ...ev, score: adjustedScore, targetName: opp.name };
+      const adjustedTier =
+        adjustedScore >= 95
+          ? 'safe'
+          : adjustedScore >= 70
+          ? 'high'
+          : adjustedScore >= 52
+          ? 'mid'
+          : adjustedScore >= 32
+          ? 'warn'
+          : 'danger';
+      const item = { ...ev, score: adjustedScore, tier: adjustedTier, targetName: opp.name };
       if (!worst || item.score < worst.score) {
         worst = item;
       }

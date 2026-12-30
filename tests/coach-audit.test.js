@@ -17,6 +17,7 @@ import { Match4Engine } from '../src/engine/match4.js';
 import {
   answerLocalQuestion,
   buildSituationContextText,
+  detectMentionedTiles,
   explainAnalysis,
   generateOnePointAdvice,
   generateRoundSummaryAdvice,
@@ -307,6 +308,45 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   const thinSf = evaluateHandSafety([...new Set(thinHand.ids)], [oppDealer], thinVis);
   const thinPf = evaluatePushFold(thinAna, [oppDealer], thinSf, { doraCount: 0, turn: 12 });
   assert.equal(thinPf.summary.includes('良形テンパイ'), false, `残り2枚の待ちを良形テンパイと言ってはいけない: ${thinPf.summary}`);
+
+  // 18. クイックチップ「有効牌（嬉しいツモ）を教えて」が用語辞典(ツモ)に吸われず有効牌一覧を返すこと
+  const normalHand = parseHandString('23m45p67s123s89m336z');
+  const normalAna = analyzeHand14(normalHand.counts);
+  const ansQuickUke = answerLocalQuestion('有効牌（嬉しいツモ）を教えて', normalAna, null, { handTiles: normalHand.tiles });
+  assert.ok(ansQuickUke.includes('上位候補の有効牌'), `有効牌クイックチップが用語辞典に吸われてはいけない: ${ansQuickUke}`);
+
+  // 19. シャンテン戻し同士の2牌比較で「Xシャンテン → Xシャンテンに戻る」と矛盾しないこと
+  const backs = normalAna.candidates.filter((c) => c.isShantenBack);
+  assert.ok(backs.length >= 2);
+  const ansSameBack = answerLocalQuestion(
+    `${backs[0].discard === 18 ? '1s' : '3z'}と${backs[1].discard === 18 ? '1s' : '3z'}の違いは？`,
+    normalAna,
+    null,
+    { handTiles: normalHand.tiles }
+  );
+  assert.equal(/(\dシャンテン[^→\n]*) → \1/.test(ansSameBack), false, `同シャンテンで戻ると書いてはいけない: ${ansSameBack}`);
+
+  // 20. リーチ中の振り返り・有効牌質問・候補比較で強制打牌を批判したりロック牌を候補に出さないこと
+  const expRiichiRev = explainAnalysis(riichiAna, 19, riichiCtx);
+  assert.ok(expRiichiRev.includes('強制ツモ切り') || expRiichiRev.includes('リーチ中'));
+  const ansRiichiUke = answerLocalQuestion('有効牌（嬉しいツモ）を教えて', riichiAna, null, riichiCtx);
+  assert.ok(ansRiichiUke.includes('リーチ待ち牌') && !ansRiichiUke.includes('2位'));
+  const ansRiichiComp = answerLocalQuestion('他の候補トップ5を比較して', riichiAna, null, riichiCtx);
+  assert.ok(ansRiichiComp.includes('リーチ宣言済み') && !ansRiichiComp.includes('2位'));
+
+  // 21. 副露済み役なしテンパイ打牌(4萬)の理由に「役なし」が明記されること＆グレードが「役なし ✕」になること
+  assert.equal(anaOpenYaku.candidates.find((c) => c.discard === 3).gradeLabel, '役なし ✕');
+  const ansOpenNoYakuDiff = answerLocalQuestion('なんで4萬がだめなの？', anaOpenYaku, null, {
+    handTiles: openTanyaoVsNoYaku.tiles,
+    match4: { meldCounts: [1, 0, 0, 0], openMelds: chi456p, threats: [], safetyMap: new Map() },
+  });
+  assert.ok(ansOpenNoYakuDiff.includes('役なし'), `役なしテンパイ打牌は役なしを理由に明記すべき: ${ansOpenNoYakuDiff}`);
+
+  // 22. 赤5のMPSZ表記(0m/0p/0s)検出＆非リーチ仕掛け安全度tierの同期
+  assert.ok(detectMentionedTiles('0pと3pの違いは？').includes(13), '0pを5筒(13)として検出すること');
+  const opp2Meld = { name: '下家CPU', isRiichi: false, isDealer: false, seatWind: 28, genbutsuSet: new Set(), openMelds: [{}, {}] };
+  const sf2Meld = evaluateHandSafety([22], [opp2Meld], emptyCounts());
+  assert.equal(sf2Meld.get(22).tier, 'warn', 'score=34ならtierもwarnに同期されていること');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {
