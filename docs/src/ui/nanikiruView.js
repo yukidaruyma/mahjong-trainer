@@ -359,6 +359,7 @@ export class NanikiruTrainer {
       retryBtn.addEventListener('click', () => {
         this.selectedDiscardId = null;
         this.render();
+        this.pushCoachContext(false, false);
       });
     }
   }

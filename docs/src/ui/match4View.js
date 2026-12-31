@@ -78,6 +78,8 @@ export class Match4View {
     const threats = g.getThreatsFor(0);
     const drawnTile = p.hand.find((t) => t.uid === p.lastDrawnUid);
     return {
+      phase: g.phase,
+      roundResult: g.roundResult,
       roundTitle: g.getRoundTitle(),
       wallRemaining: g.wall.length,
       scores: g.scores,
@@ -856,6 +858,7 @@ export class Match4View {
               ukeireLoss: chosenCand.ukeireLoss ?? 0,
               isShantenBack: Boolean(chosenCand.isShantenBack),
               isDefenseMiss,
+              wastedRedFive,
             });
           }
           this.lastPlayerDiscard = {
@@ -876,7 +879,16 @@ export class Match4View {
           this.showPrevDetail = false;
         }
         this.render();
-        this.scheduleCpuIfNeeded();
+        if (
+          this.game.phase === 'player_turn' ||
+          this.game.phase === 'call_prompt' ||
+          this.game.phase === 'round_over' ||
+          this.game.phase === 'match_over'
+        ) {
+          this.pushCoachContext(false);
+        } else {
+          this.scheduleCpuIfNeeded();
+        }
       } else {
         this.render();
       }
@@ -930,6 +942,7 @@ export class Match4View {
       tsumoBtn.addEventListener('click', () => {
         this.game.playerDeclareTsumo();
         this.render();
+        this.pushCoachContext(false);
       });
     }
 
@@ -939,7 +952,11 @@ export class Match4View {
         const chiIdx = Number(btn.dataset.chiIdx || 0);
         this.game.playerRespondClaim(act, chiIdx);
         this.render();
-        if (this.game.phase === 'player_turn') {
+        if (
+          this.game.phase === 'player_turn' ||
+          this.game.phase === 'round_over' ||
+          this.game.phase === 'match_over'
+        ) {
           this.pushCoachContext(false);
         } else {
           this.scheduleCpuIfNeeded();
@@ -954,8 +971,11 @@ export class Match4View {
         this.showPrevDetail = false;
         this.game.advanceNextRound();
         this.render();
-        if (this.game.phase === 'player_turn') this.pushCoachContext(false);
-        else this.scheduleCpuIfNeeded();
+        if (this.game.phase === 'player_turn' || this.game.phase === 'match_over') {
+          this.pushCoachContext(false);
+        } else {
+          this.scheduleCpuIfNeeded();
+        }
       });
     });
 

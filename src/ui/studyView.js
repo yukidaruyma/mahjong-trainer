@@ -251,8 +251,8 @@ export class StudyView {
       .map((fu) => {
         const cols = hans
           .map((han) => {
-            if (fu === 20 && !this.calcTsumo) return '<td class="muted-text">-</td>';
-            if (fu === 25 && han === 1) return '<td class="muted-text">-</td>';
+            if (fu === 20 && (!this.calcTsumo || han === 1)) return '<td class="muted-text">-</td>';
+            if (fu === 25 && (han === 1 || (han === 2 && this.calcTsumo))) return '<td class="muted-text">-</td>';
             const r = calculatePoints(han, fu, this.calcDealer, this.calcTsumo);
             return `<td><strong>${r.text}</strong>${r.limitName ? `<br><span style="font-size:10px;color:var(--gold);">${r.limitName}</span>` : ''}</td>`;
           })
@@ -328,11 +328,13 @@ export class StudyView {
           ${
             this.calcHan < 5 &&
             ((this.calcFu === 20 && (!this.calcTsumo || this.calcHan === 1)) ||
-              (this.calcFu === 25 && this.calcHan === 1))
+              (this.calcFu === 25 && (this.calcHan === 1 || (this.calcHan === 2 && this.calcTsumo))))
               ? `<div class="score-big" style="font-size:18px;color:var(--text-sub);">ルール上存在しない組み合わせ</div>
                  <div style="font-size:12px;color:var(--text-sub);">${
                    this.calcFu === 20
                      ? '※20符は平和ツモ（2翻以上）専用の符です'
+                     : this.calcHan === 2 && this.calcTsumo
+                     ? '※七対子ツモは門前ツモ(1翻)が必ず付くため3翻以上のみ存在します'
                      : '※25符（七対子）は2翻以上のみ存在します'
                  }</div>`
               : `<div class="score-big">${pts.text}</div>

@@ -538,6 +538,91 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   const evChuuren = evaluateWinningHand(chuuren, { winTile: 4, isTsumo: true, isMenzen: true });
   assert.equal(evChuuren.isYakuman, true);
   assert.ok(evChuuren.yaku.some((y) => y.name === '九蓮宝燈'));
+
+  // 38. 日常日本語（「中盤」「ほとんど」「ページ」「発展」「白紙」「面白い」「ナンセンス」）で字牌誤爆しないこと
+  for (const phrase of ['中盤はどう打つ？', 'ほとんど同じ？', 'このページの見方は？', '発展性がある牌は？', '白紙に戻す', '面白い手牌', 'ナンセンス？']) {
+    assert.deepEqual(detectMentionedTiles(phrase), [], `字牌誤爆してはいけない: ${phrase}`);
+  }
+  // 一方で正当な字牌質問は引き続き認識すること
+  assert.deepEqual(detectMentionedTiles('ペーとハツと中はどう？'), [30, 32, 33]);
+
+  // 39. ツモ和了完成中（canTsumo=true）は全クイックチップが「ツモ和了」を案内すること
+  const agariCtxFull = {
+    handTiles: agariHand.tiles,
+    doraIndicator: 0,
+    turn: 8,
+    match4: {
+      phase: 'player_turn',
+      roundTitle: '東1局',
+      wallRemaining: 40,
+      scores: [25000, 25000, 25000, 25000],
+      playerNames: ['あなた', '下家', '対面', '上家'],
+      riichiFlags: [false, false, false, true],
+      meldCounts: [0, 0, 0, 0],
+      openMelds: [],
+      threats: [{ name: '上家CPU', isRiichi: true, isDealer: false, openMelds: [], genbutsuSet: new Set([0]) }],
+      safetyMap: new Map([[0, { score: 100, label: '現物', reason: '現物' }]]),
+      pushFold: { stance: 'PUSH', stanceLabel: '押し推奨', summary: '', recommendedDiscard: 12, safestDiscards: [] },
+      pendingClaim: null,
+      canTsumo: true,
+    },
+  };
+  for (const q of ['ここは押すべき？オリるべき？', '鳴き・リーチはどう判断する？', '有効牌（嬉しいツモ）を教えて', '何の役を狙うべき？', '他の候補トップ5を比較して']) {
+    const a = answerLocalQuestion(q, agariAna, null, agariCtxFull);
+    assert.ok(a.includes('ツモ和了') || a.includes('ツモアガリ'), `ツモ和了完成中に「${q}」へツモ和了案内が必要: ${a}`);
+  }
+
+  // 40. 局終了（round_over）後に古い打牌助言を返さず終局案内を返すこと（ただし直前打牌評価・用語辞典は利用可）
+  const endedCtx = {
+    ...agariCtxFull,
+    match4: {
+      ...agariCtxFull.match4,
+      phase: 'round_over',
+      roundResult: { type: 'draw', tenpaiSeats: [0] },
+    },
+  };
+  const ansEnded = answerLocalQuestion('ここはどうしたら良い？', normalAna, null, endedCtx);
+  assert.ok(ansEnded.includes('終了しました'), `終局後は終局案内を返すべき: ${ansEnded}`);
+
+  // 41. 複数チー候補のうち chiOpts[0] が役なし(SKIP)でも chiOpts[1] がタンヤオ即テンパイ(CALL)ならCALL推奨＆具体ラベルになること
+  const gMultiChi = new Match4Engine({ totalRounds: 4 });
+  const gpMulti = gMultiChi.players[0];
+  gpMulti.openMelds = [
+    { type: 'chi', tiles: [{ id: 11 }, { id: 12 }, { id: 13 }] }, // 345p
+    { type: 'chi', tiles: [{ id: 21 }, { id: 22 }, { id: 23 }] }, // 456s
+  ];
+  gpMulti.hand = parseHandString('1245m222p').tiles.map((t, i) => ({ ...t, uid: 200 + i }));
+  gpMulti.discards = [];
+  gpMulti.isRiichi = false;
+  gMultiChi.players[3].hand.push({ id: 2, isRed: false, uid: 999 }); // 3m
+  gMultiChi.executeDiscard(3, gMultiChi.players[3].hand.length - 1, false);
+  assert.equal(gMultiChi.phase, 'call_prompt');
+  assert.equal(gMultiChi.pendingClaim.callAdvice.recommend, 'CALL', '2-4でチーによるタンヤオ即テンパイを見逃してはいけない');
+  assert.ok(gMultiChi.pendingClaim.callAdvice.label.includes('2-4でチー'), `具体的なチー組み合わせ名がラベルに入るべき: ${gMultiChi.pendingClaim.callAdvice.label}`);
+
+  // 42. 流局時に自分の手牌で4枚使い切った純カラ単騎（5555m等）はノーテン扱いになること
+  const gDraw = new Match4Engine({ totalRounds: 4 });
+  gDraw.players[0].openMelds = [];
+  gDraw.players[0].hand = parseHandString('123m456p789s5555m').tiles.map((t, i) => ({ ...t, uid: 300 + i }));
+  gDraw.finishByDraw();
+  assert.equal(gDraw.roundResult.tenpaiSeats.includes(0), false, '4枚使い純カラ単騎はノーテン扱い');
+
+  // 43. Geminiコンテキスト（buildSituationContextText）に赤5誤切り・リーチ強制打牌が明記されること
+  const ctxRedWarn = buildSituationContextText(normalAna, null, {
+    handTiles: normalHand.tiles,
+    doraIndicator: 0,
+    turn: 5,
+    lastDiscard: {
+      turn: 4,
+      tileId: 13,
+      isRed: true,
+      wastedRedFive: true,
+      wasRiichiBefore: false,
+      analysis: normalAna,
+      context: { handTiles: normalHand.tiles },
+    },
+  });
+  assert.ok(ctxRedWarn.includes('赤ドラ損注意') && ctxRedWarn.includes('赤5'), 'Geminiコンテキストに赤5誤切り情報が明記されること');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

@@ -97,10 +97,13 @@ export function detectMentionedTiles(question) {
   }
 
   // 3. 字牌（漢字・読み仮名）
-  // 複合語中の誤爆（東風・東1局・中張牌・リーチ中 等）を除外した文字列で判定
+  // 複合語中の誤爆（東風・東1局・中張牌・中盤・中級・中心・発展・白紙・面白い・ほとんど等）を除外した文字列で判定
   const qForHonors = q
-    .replace(/(途中|最中|集中|リーチ中|進行中|警戒中|振り返り中|鳴き中|仕掛け中|対局中|練習中|対戦中|中張|中央|一発|発声|発生)/g, '')
-    .replace(/(東風|東場|東[1-4１-４]局?|東家|南場|南[1-4１-４]局?|南家|西家|北家)/g, '');
+    .replace(
+      /(途中|最中|集中|リーチ中|進行中|警戒中|振り返り中|鳴き中|仕掛け中|対局中|練習中|対戦中|中張|中央|中盤|中級|中心|中間|中止|中国|一発|発声|発生|発展|発見|発想|発表|面白|白紙|空白|明白|ほとんど|とんとん|しゃーない)/g,
+      ''
+    )
+    .replace(/(東風|東場|東[1-4１-４]局?|東家|南場|南[1-4１-４]局?|南家|南入|西家|西入|北家|北入)/g, '');
   const honorPatterns = [
     { id: 27, keys: ['東', 'トン', 'とん'] },
     { id: 28, keys: ['南', 'ナン', 'なん'] },
@@ -112,9 +115,17 @@ export function detectMentionedTiles(question) {
   ];
   for (const hp of honorPatterns) {
     for (const k of hp.keys) {
-      // 「なんで」「なんか」の「なん」で南を誤爆しないようガード
-      if (k === 'なん' && /なん(で|か|だ|の|て|と|も)/.test(qForHonors)) continue;
+      // 「なんで」「なんか」の「なん」やカタカナ複合語（ページ・ペースト・ナンセンス等）での誤爆を防止
+      if (k === 'なん' && /なん(で|か|だ|の|て|と|も|じ|ば|い)/.test(qForHonors)) continue;
       if (k === 'はく' && /はく(し|りょく)/.test(qForHonors)) continue;
+      if (/^[ァ-ヶー]+$/.test(k)) {
+        const re = new RegExp(`(?<![ァ-ヶー])${k}(?![ァ-ヶー])`);
+        if (re.test(qForHonors)) {
+          add(hp.id);
+          break;
+        }
+        continue;
+      }
       if (qForHonors.includes(k)) {
         add(hp.id);
         break;
@@ -268,6 +279,23 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
  */
 export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) {
   const m4 = context.match4;
+  if (m4 && (m4.phase === 'round_over' || m4.phase === 'match_over')) {
+    const title = m4.phase === 'match_over' ? '東風戦が終了しました' : `${m4.roundTitle || 'この局'}は終了しました`;
+    const r = m4.roundResult;
+    const summaryLine =
+      r?.type === 'draw'
+        ? `流局で終局しています（テンパイ者：${r.tenpaiSeats?.length > 0 ? r.tenpaiSeats.map((s) => m4.playerNames?.[s] || '').join('・') : 'なし'}）。`
+        : r?.winEval
+        ? `${m4.playerNames?.[r.winnerSeat] || ''}の${r.type === 'tsumo' ? 'ツモ' : 'ロン'}和了（${r.winEval.points?.text || ''}）で終局しています。`
+        : '';
+    return [
+      `**【${title}】**`,
+      summaryLine,
+      '直前の打牌を振り返りたい場合は「**1つ前の打牌を評価**」を押すか、「次の局へ」／「新しい東風戦」へ進んでください。',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
   if (m4 && m4.pendingClaim) {
     const cl = m4.pendingClaim;
     const tLabel = tileToShortLabel(cl.tile.id, cl.tile.isRed);
@@ -1055,6 +1083,11 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     }
   }
 
+  // 2.5 局終了・東風戦終了時（直前打牌の評価・用語解説以外は終局案内を返し、古い打牌助言を防ぐ）
+  if (m4 && (m4.phase === 'round_over' || m4.phase === 'match_over')) {
+    return explainAnalysis(analysis, chosenDiscardId, context);
+  }
+
   // 3. 質問の中に「牌の名前」が含まれている場合（最優先でその牌について会話する！）
   if (mentionedTiles.length >= 1) {
     // 通常5と赤5の比較質問（「5萬と赤5萬の違いは？」）
@@ -1247,6 +1280,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 5. 押し引き・守備・安全牌
   if (/(押|引|オリ|おり|降|守|安全|危)/.test(q)) {
+    if (analysis.isAgari && (!m4 || m4.canTsumo)) {
+      return 'すでに **ツモアガリ形が完成** しているため、オリたり危険牌を切ったりする必要はありません！「**ツモ和了**」ボタンからアガリを宣言しましょう！';
+    }
     if (isRiichiLocked) {
       return 'すでに **リーチ宣言済み（全ツッパ）** のため、手牌を変えることはできず **ツモ切りのみ** となります。アガリ牌のツモ・出アガリを待ちましょう。';
     }
@@ -1275,6 +1311,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 6. リーチ・鳴き判断
   if (/(リーチ|りーち|ダマ|だま|鳴|ポン|チー)/.test(q)) {
+    if (analysis.isAgari && (!m4 || m4.canTsumo)) {
+      return 'すでに **ツモアガリ形が完成** しているため、リーチや鳴きの必要はありません！「**ツモ和了**」ボタンからアガリを宣言しましょう！';
+    }
     if (isRiichiLocked) {
       return 'すでに **リーチ宣言済み** です！ここからは手牌を固定したまま、ツモ切りでアガリ牌を待ちます。';
     }
@@ -1307,6 +1346,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 8. 有効牌・嬉しいツモ
   if (/(有効牌|受け入れ|ツモ|つも|引|待ち|嬉しい)/.test(q)) {
+    if (analysis.isAgari && (!m4 || m4.canTsumo)) {
+      return 'すでに **ツモアガリ形が完成** しています！追加の有効牌を引く必要はないため、「**ツモ和了**」ボタンからアガリを宣言しましょう！';
+    }
     if (isRiichiLocked) {
       const waits = m4?.waits || [];
       if (waits.length > 0) {
@@ -1332,6 +1374,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 9. 役・打点
   if (/(役|打点|点数|ドラ|狙)/.test(q)) {
+    if (analysis.isAgari && (!m4 || m4.canTsumo)) {
+      return 'すでに **ツモアガリ形が完成** しています！「**ツモ和了**」ボタンを押すと成立した役・符・点数が確定します。';
+    }
     const doraText = context.doraIndicator !== undefined
       ? `現在のドラは **${tileToShortLabel(getDoraFromIndicator(context.doraIndicator))}** です。`
       : '';
@@ -1350,6 +1395,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 10. 候補比較
   if (/(候補|比較|他|違い|ランキング|一覧)/.test(q)) {
+    if (analysis.isAgari && (!m4 || m4.canTsumo)) {
+      return 'すでに **ツモアガリ形が完成** しているため、打牌候補を選ぶ必要はありません！「**ツモ和了**」ボタンからアガリを宣言しましょう。';
+    }
     if (isRiichiLocked) {
       return 'すでにリーチ宣言済みのため、ツモ切り（一番右の牌）以外の打牌候補は選べません。このままアガリ牌を待ちましょう。';
     }
@@ -1441,9 +1489,16 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
         ? `\n- 当時の押し引き判定: ${ldM4.pushFold.stanceLabel}（推奨: ${tileToShortLabel(ldM4.pushFold.recommendedDiscard)}切り）`
         : '';
     const ldSafeLine = ldSafety ? `, 安全度:${ldSafety.label}(${ldSafety.score}点)` : '';
+    const ldSpecialFlags = [];
+    if (ld.wasRiichiBefore) ldSpecialFlags.push('リーチ宣言済みのためツモ切りのみ可能な強制打牌（評価対象外）');
+    if (ld.wastedRedFive) {
+      ldSpecialFlags.push(`赤ドラ損注意：手牌に通常${tileToShortLabel(ld.tileId)}が残っていたのに赤5（＋1翻）を切ってしまった誤切り`);
+    }
+    const ldSpecialLine = ldSpecialFlags.length > 0 ? `\n- 特記事項: ${ldSpecialFlags.join(' / ')}` : '';
+    const ldTileLabel = tileToShortLabel(ld.tileId, Boolean(ld.isRed || ld.wastedRedFive));
     lastDiscardSection = `\n【1つ前の打牌（${ld.turn}巡目・振り返り評価用データ）】
 - 当時の手牌(14枚): ${handToJapaneseString(ld.context?.handTiles || [])}（${handToString(ld.context?.handTiles || [])}）
-- ユーザーが切った牌: ${tileToShortLabel(ld.tileId)}切り (順位${ldCand?.rank ?? '-'}位, ${ldCand?.gradeLabel ?? ''}, ${ldCand ? SHANTEN_LABEL(ldCand.shanten) : ''}, 有効牌${ldCand?.ukeireKinds ?? '-'}種${ldCand?.ukeireCount ?? '-'}枚${ldSafeLine})
+- ユーザーが切った牌: ${ldTileLabel}切り (順位${ldCand?.rank ?? '-'}位, ${ldCand?.gradeLabel ?? ''}, ${ldCand ? SHANTEN_LABEL(ldCand.shanten) : ''}, 有効牌${ldCand?.ukeireKinds ?? '-'}種${ldCand?.ukeireCount ?? '-'}枚${ldSafeLine})${ldSpecialLine}
 - 当時の牌効率最善手: ${tileToShortLabel(ldBest.discard)}切り (有効牌${ldBest.ukeireKinds}種${ldBest.ukeireCount}枚)${ldPfLine}
 - 当時の打牌候補トップ5:
 ${ldTop5}\n`;
@@ -1870,8 +1925,10 @@ export function generateRoundSummaryAdvice(params) {
     let bestHits = 0;
     let worstTurn = null;
     let worstLoss = 0;
+    let redFiveMistake = null;
     for (const d of evaluated) {
-      if (d.chosenCandidate.grade === 'best') bestHits++;
+      if (d.chosenCandidate.grade === 'best' && !d.wastedRedFive) bestHits++;
+      if (d.wastedRedFive && !redFiveMistake) redFiveMistake = d;
       const loss = d.chosenCandidate.isShantenBack
         ? 99
         : d.bestCandidate.ukeireCount - d.chosenCandidate.ukeireCount;
@@ -1894,6 +1951,18 @@ export function generateRoundSummaryAdvice(params) {
         title: `最善打牌率 ${bestRate}% — 一番の見直しポイントは ${worstTurn.turn}巡目（${wChosen}切り）`,
         body: `${worstTurn.turn}巡目の ${wChosen}切り が ${detail} でした。河の ${worstTurn.turn}巡目の牌をクリックすると当時の14枚を再現して復習できます。`,
         reviewIndex: discards.indexOf(worstTurn),
+      };
+    }
+
+    if (redFiveMistake) {
+      const rLbl = tileToShortLabel(redFiveMistake.tile.id, true);
+      const nLbl = tileToShortLabel(redFiveMistake.tile.id, false);
+      return {
+        tag: '局の牌譜振り返り',
+        tone: 'warn',
+        title: `最善打牌率 ${bestRate}% — ${redFiveMistake.turn}巡目の赤ドラ切り（${rLbl}）に注意`,
+        body: `${redFiveMistake.turn}巡目に通常${nLbl}があるのに${rLbl}を切っていました。同じ5を切るなら通常5から切り、赤5を残す癖をつけると打点が安定します。`,
+        reviewIndex: discards.indexOf(redFiveMistake),
       };
     }
 
@@ -1921,13 +1990,15 @@ export function generateRoundSummaryAdvice(params) {
         notableMiss = rec;
         break;
       }
-      if (!notableMiss && (rec.isShantenBack || rec.ukeireLoss >= 5)) {
+      if (!notableMiss && (rec.wastedRedFive || rec.isShantenBack || rec.ukeireLoss >= 5)) {
         notableMiss = rec;
       }
     }
     const missNote = notableMiss
       ? notableMiss.isDefenseMiss
         ? ` なお ${notableMiss.turn}巡目に危険牌（${tileToShortLabel(notableMiss.tileId)}）を切った場面は、最安全の ${tileToShortLabel(notableMiss.recommendedId)} 切りでリスクを抑えられました。`
+        : notableMiss.wastedRedFive
+        ? ` なお ${notableMiss.turn}巡目に通常${tileToShortLabel(notableMiss.tileId)}があるのに赤5を切っていたため、通常5から切ると打点が＋1翻アップしました。`
         : ` なお ${notableMiss.turn}巡目の ${tileToShortLabel(notableMiss.tileId)}切り は、${tileToShortLabel(notableMiss.recommendedId)}切り にすると受け入れが広くなりました。`
       : '';
 

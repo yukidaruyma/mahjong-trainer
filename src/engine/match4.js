@@ -411,7 +411,7 @@ export class Match4Engine {
         };
       } else {
         this.playerRiichiAdvice = evaluateRiichiDecision(best, {
-          doraCount,
+          doraCount: best.doraCountAfter ?? doraCount,
           hasNaturalYaku: anyWaitHasYaku,
           allWaitsHaveYaku,
           opponentRiichiCount: threats.filter((t) => t.isRiichi).length,
@@ -623,20 +623,12 @@ export class Match4Engine {
       }
     }
 
-    // 2. あなたのポン・チー判定
+    // 2. あなたのポン・チー判定（ポン・複数チーの全候補を評価し最良の仕掛けを選択）
     if (seat !== 0 && !this.players[0].isRiichi && this.wall.length > 0) {
       const ponOpt = this.getPonOption(0, tile, seat);
       const chiOpts = seat === 3 ? this.getChiOptions(0, tile) : [];
       if (ponOpt || chiOpts.length > 0) {
-        const closedCounts = tilesToCounts(this.players[0].hand);
-        const primaryOpt = ponOpt || chiOpts[0];
-        const callAdvice = evaluateCallDecision(closedCounts, this.players[0].openMelds, primaryOpt, {
-          doraId: this.doraId,
-          seatWind: this.players[0].seatWind,
-          roundWind: this.roundWind,
-          turn: this.turnNumber,
-          opponentRiichiCount: this.players.filter((x) => x.seat !== 0 && x.isRiichi).length,
-        });
+        const bestEval = this.evaluateBestCallOption(0, ponOpt, chiOpts);
         this.pendingClaim = {
           discarder: seat,
           tile,
@@ -644,7 +636,8 @@ export class Match4Engine {
           ronEval: null,
           ponOption: ponOpt,
           chiOptions: chiOpts,
-          callAdvice,
+          callAdvice: bestEval.advice,
+          recommendedOption: bestEval.option,
         };
         this.phase = 'call_prompt';
         return;
@@ -851,6 +844,63 @@ export class Match4Engine {
     return true;
   }
 
+  /**
+   * ポン・複数チーの全候補を厳密評価し、最善の仕掛け候補（CALL優先・複数チー時は具体的な組み合わせ名付き）を返す
+   */
+  evaluateBestCallOption(seat, ponOpt, chiOpts) {
+    const p = this.players[seat];
+    const closedCounts = tilesToCounts(p.hand);
+    const evalOpts = {
+      doraId: this.doraId,
+      seatWind: p.seatWind,
+      roundWind: this.roundWind,
+      turn: this.turnNumber,
+      opponentRiichiCount: this.players.filter((x) => x.seat !== seat && x.isRiichi).length,
+    };
+    const allOpts = [];
+    if (ponOpt) allOpts.push(ponOpt);
+    for (const c of chiOpts) allOpts.push(c);
+
+    const evaluated = allOpts.map((opt) => {
+      const advice = evaluateCallDecision(closedCounts, p.openMelds, opt, evalOpts);
+      // 鳴き後の最小シャンテン数を比較用スコアに算出
+      const after = closedCounts.slice();
+      for (const id of opt.consumeIds) after[id]--;
+      let minSh = 99;
+      for (let d = 0; d < 34; d++) {
+        if (after[d] === 0) continue;
+        after[d]--;
+        const sh = calculateShanten(after, p.openMelds.length + 1).shanten;
+        if (sh < minSh) minSh = sh;
+        after[d]++;
+      }
+      return { option: opt, advice, minSh };
+    });
+
+    evaluated.sort((a, b) => {
+      const aCall = a.advice.recommend === 'CALL' ? 1 : 0;
+      const bCall = b.advice.recommend === 'CALL' ? 1 : 0;
+      if (bCall !== aCall) return bCall - aCall;
+      if (a.minSh !== b.minSh) return a.minSh - b.minSh;
+      const aPon = a.option.type === 'pon' ? 1 : 0;
+      const bPon = b.option.type === 'pon' ? 1 : 0;
+      return bPon - aPon;
+    });
+
+    const best = evaluated[0];
+    // 複数チーやポン＋チー同時発生でチーを推奨する場合、どのチー組み合わせか明示する
+    if (best.advice.recommend === 'CALL' && best.option.type === 'chi' && best.option.label && allOpts.length > 1) {
+      return {
+        option: best.option,
+        advice: {
+          ...best.advice,
+          label: best.advice.label.replace(/^チー/, best.option.label),
+        },
+      };
+    }
+    return { option: best.option, advice: best.advice };
+  }
+
   tryCpuClaims(discarderSeat, tile) {
     // ポン優先
     for (const s of [1, 2, 3]) {
@@ -859,35 +909,23 @@ export class Match4Engine {
       if (p.isRiichi || p.openMelds.length >= 3) continue;
       const ponOpt = this.getPonOption(s, tile, discarderSeat);
       if (ponOpt) {
-        const advice = evaluateCallDecision(tilesToCounts(p.hand), p.openMelds, ponOpt, {
-          doraId: this.doraId,
-          seatWind: p.seatWind,
-          roundWind: this.roundWind,
-          turn: this.turnNumber,
-          opponentRiichiCount: this.players.filter((x) => x.seat !== s && x.isRiichi).length,
-        });
-        if (advice.recommend === 'CALL') {
-          this.executeCall(s, ponOpt, tile, discarderSeat);
+        const bestEval = this.evaluateBestCallOption(s, ponOpt, []);
+        if (bestEval.advice.recommend === 'CALL') {
+          this.executeCall(s, bestEval.option, tile, discarderSeat);
           return true;
         }
       }
     }
-    // チーは下家CPUのみ
+    // チーは下家CPUのみ（複数チー候補から最善のものを選択）
     const nextSeat = (discarderSeat + 1) % 4;
     if (nextSeat !== 0) {
       const p = this.players[nextSeat];
       if (!p.isRiichi && p.openMelds.length < 3 && p.style !== 'defensive') {
         const chiOpts = this.getChiOptions(nextSeat, tile);
         if (chiOpts.length > 0) {
-          const advice = evaluateCallDecision(tilesToCounts(p.hand), p.openMelds, chiOpts[0], {
-            doraId: this.doraId,
-            seatWind: p.seatWind,
-            roundWind: this.roundWind,
-            turn: this.turnNumber,
-            opponentRiichiCount: this.players.filter((x) => x.seat !== nextSeat && x.isRiichi).length,
-          });
-          if (advice.recommend === 'CALL') {
-            this.executeCall(nextSeat, chiOpts[0], tile, discarderSeat);
+          const bestEval = this.evaluateBestCallOption(nextSeat, null, chiOpts);
+          if (bestEval.advice.recommend === 'CALL') {
+            this.executeCall(nextSeat, bestEval.option, tile, discarderSeat);
             return true;
           }
         }
@@ -1063,8 +1101,8 @@ export class Match4Engine {
 
     const tenpaiSeats = [];
     for (let s = 0; s < 4; s++) {
-      const sh = calculateShanten(tilesToCounts(this.players[s].hand), this.players[s].openMelds.length).shanten;
-      if (sh === 0) tenpaiSeats.push(s);
+      // 自分の手牌で4枚使い切った純カラ単騎はノーテン扱い（getWaitTileIdsがcounts[t]>=4を除外）
+      if (this.getWaitTileIds(s).length > 0) tenpaiSeats.push(s);
     }
 
     const deltas = [0, 0, 0, 0];

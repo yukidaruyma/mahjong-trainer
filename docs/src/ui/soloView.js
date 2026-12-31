@@ -208,6 +208,8 @@ export class SoloTrainer {
     const turn = reviewItem ? reviewItem.turn : this.turn;
     const label = reviewItem
       ? `一人麻雀（${reviewItem.turn}巡目の振り返り：${tileToShortLabel(reviewItem.tile.id)}切り）`
+      : this.status === 'won'
+      ? `一人麻雀（${this.turn}巡目・ツモアガリ）`
       : this.status === 'exhausted'
       ? `一人麻雀（18巡終了・振り返り）`
       : `一人麻雀（${this.turn}巡目・${SHANTEN_TEXT(analysis.currentShanten)}）`;
@@ -336,6 +338,7 @@ export class SoloTrainer {
     });
     this.status = 'won';
     this.render();
+    this.pushCoachContext(null, false, false);
   }
 
   discardByIndex(idx) {
@@ -400,7 +403,13 @@ export class SoloTrainer {
     // フィードバック文生成
     const dLabel = tileToShortLabel(discarded.id, discarded.isRed);
     const bLabel = tileToShortLabel(bestCand.discard);
-    if (wastedRedFive) {
+    if (wasRiichiBefore) {
+      this.lastFeedback = {
+        type: 'info',
+        text: `リーチ中（${this.turn}巡目）：${dLabel}をツモ切りしました（手牌固定のため評価対象外）`,
+        reviewTarget: this.discards.length - 1,
+      };
+    } else if (wastedRedFive) {
       this.lastFeedback = {
         type: 'warn',
         text: `赤ドラ注意（${this.turn}巡目）：通常の${tileToShortLabel(discarded.id)}があるのに赤5を切ってしまいました。通常5から切るのが得です。`,
@@ -460,7 +469,7 @@ export class SoloTrainer {
     let totalLoss = 0;
     let missCount = 0;
     for (const d of evaluated) {
-      if (d.chosenCandidate.grade === 'best') bestHits++;
+      if (d.chosenCandidate.grade === 'best' && !d.wastedRedFive) bestHits++;
       if (d.chosenCandidate.grade === 'miss' || d.chosenCandidate.grade === 'back') missCount++;
       totalLoss += d.chosenCandidate.ukeireLoss ?? 8;
     }
@@ -746,10 +755,10 @@ export class SoloTrainer {
         ? '<span class="muted-text" style="font-size:12px;">まだ打牌していません。手牌をクリックして切ってみましょう！</span>'
         : this.discards
             .map((d, i) => {
-              const sym = d.wasRiichiBefore ? '・' : (GRADE_SYMBOL[d.chosenCandidate.grade] || '・');
-              const dotClass = d.wasRiichiBefore ? 'grade-ok' : `grade-${d.chosenCandidate.grade}`;
+              const sym = d.wasRiichiBefore ? '・' : d.wastedRedFive ? '△' : (GRADE_SYMBOL[d.chosenCandidate.grade] || '・');
+              const dotClass = d.wasRiichiBefore || d.wastedRedFive ? 'grade-ok' : `grade-${d.chosenCandidate.grade}`;
               return `
-                <button type="button" class="river-item ${this.reviewIndex === i ? 'is-reviewing' : ''} ${d.isRiichiTile ? 'is-riichi-river' : ''}" data-review-idx="${i}" title="${d.turn}巡目: ${tileToShortLabel(d.tile.id)}切り${d.isRiichiTile ? '【リーチ宣言牌】' : d.wasRiichiBefore ? '【リーチ中ツモ切り】' : ` (${d.chosenCandidate.gradeLabel})`} — クリックで当時の局面を再現">
+                <button type="button" class="river-item ${this.reviewIndex === i ? 'is-reviewing' : ''} ${d.isRiichiTile ? 'is-riichi-river' : ''}" data-review-idx="${i}" title="${d.turn}巡目: ${tileToShortLabel(d.tile.id, d.tile.isRed)}切り${d.isRiichiTile ? '【リーチ宣言牌】' : d.wasRiichiBefore ? '【リーチ中ツモ切り】' : d.wastedRedFive ? '【赤ドラ損注意】' : ` (${d.chosenCandidate.gradeLabel})`} — クリックで当時の局面を再現">
                   ${renderTileSvg(d.tile.id, { isRed: d.tile.isRed, size: 'sm', isDora: d.tile.id === this.doraId })}
                   <span class="river-grade-dot ${dotClass}">${sym}</span>
                 </button>
