@@ -454,7 +454,7 @@ class MahjongTrainerApp {
       const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadController) return;
-        const key = 'janri_sw_reloaded_v32';
+        const key = 'janri_sw_reloaded_v33';
         try {
           if (sessionStorage.getItem(key)) return;
           sessionStorage.setItem(key, '1');
@@ -501,43 +501,78 @@ class MahjongTrainerApp {
     }
   }
 
+  computeContextKey(coachState, question = '') {
+    if (!coachState) return 'none';
+    if (coachState.source === 'study' || coachState.context?.study) {
+      const st = coachState.context?.study || {};
+      return `study:${st.chapterId || 'top'}:${st.dojoTab || ''}`;
+    }
+    const ctx = coachState.context || {};
+    const sigTiles = (tiles) =>
+      (tiles || [])
+        .map((t) => (typeof t === 'number' ? t : `${t.id}${t.isRed ? 'r' : ''}`))
+        .join(',');
+    const isPrevEval = Boolean(
+      ctx.lastDiscard &&
+        /(1つ前|一つ前|直前|さっき|前の打牌|この1打|振り返)/.test(String(question || ''))
+    );
+    if (isPrevEval) {
+      const ld = ctx.lastDiscard;
+      return `prev:${coachState.source || 'game'}:${ld.turn}:${ld.tileId}:${sigTiles(ld.context?.handTiles)}`;
+    }
+    const m4 = ctx.match4;
+    return `hand:${coachState.source || 'game'}:${m4?.roundTitle || ''}:${ctx.turn || ''}:${m4?.phase || ''}:${sigTiles(ctx.handTiles)}`;
+  }
+
   async handleUserQuestion(question) {
     if (this.isSending) return;
     const currentScope = this.coachState?.source === 'study' || this.coachState?.context?.study ? 'study' : 'game';
-    this.appendMessage('user', question, true, currentScope);
+    const contextKey = this.computeContextKey(this.coachState, question);
+    this.appendMessage('user', question, true, currentScope, contextKey);
 
     if (!this.coachState) {
-      this.appendMessage('ai', 'まずは「一人麻雀」「何切るドリル」「座学・役・点数」などのタブを開いてみてください！', true, currentScope);
+      this.appendMessage(
+        'ai',
+        'まずは「一人麻雀」「何切るドリル」「座学・役・点数」などのタブを開いてみてください！',
+        true,
+        currentScope,
+        contextKey
+      );
       return;
     }
 
-    // APIキーが設定されていればGemini API（無料枠・マルチターン会話）に送信、未設定なら無料内蔵会話コーチが即答
+    // APIキーが設定されていればGemini API（無料枠・マルチターン会話＋自動検算ガード）に送信、未設定なら無料内蔵会話コーチが即答
     if (this.settings.apiKey) {
       this.isSending = true;
       const loadingMsg =
         currentScope === 'study'
           ? 'Geminiコーチが座学コンテンツをもとに回答を作成中...'
           : 'Geminiコーチが局面データをもとに回答を作成中...';
-      const loadingEl = this.appendMessage('ai', loadingMsg, false, currentScope);
+      const loadingEl = this.appendMessage('ai', loadingMsg, false, currentScope, contextKey);
       try {
         const systemContext = buildSituationContextText(
           this.coachState.analysis,
           this.coachState.chosenDiscardId,
           this.coachState.context
         );
-        // タブ種別（座学 vs 対局）が切り替わった際に前タブの会話履歴へ引っ張られないよう同一スコープのみ渡す
+        // 別の局・別巡目・別問題・別タブの過去会話で誤誘導されないよう、同一局面キーの履歴のみ渡す
         const scopedHistory = this.chatHistory
           .slice(0, -1)
-          .filter((m) => m.scope === currentScope);
+          .filter((m) => m.contextKey === contextKey);
         const reply = await askGeminiApi({
           apiKey: this.settings.apiKey,
           model: this.settings.model,
           systemContext,
           history: scopedHistory,
           userQuestion: question,
+          auditContext: {
+            analysis: this.coachState.analysis,
+            context: this.coachState.context,
+            userQuestion: question,
+          },
         });
         loadingEl.innerHTML = this.formatMarkdownLight(reply);
-        this.chatHistory.push({ role: 'ai', text: reply, scope: currentScope });
+        this.chatHistory.push({ role: 'ai', text: reply, scope: currentScope, contextKey });
       } catch (err) {
         const fallback = answerLocalQuestion(
           question,
@@ -547,7 +582,7 @@ class MahjongTrainerApp {
         );
         const msg = `⚠️ ${err.message}\n（代わりに無料内蔵コーチが回答します）\n\n${fallback}`;
         loadingEl.innerHTML = this.formatMarkdownLight(msg);
-        this.chatHistory.push({ role: 'ai', text: msg, scope: currentScope });
+        this.chatHistory.push({ role: 'ai', text: msg, scope: currentScope, contextKey });
       } finally {
         this.isSending = false;
         this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
@@ -559,7 +594,7 @@ class MahjongTrainerApp {
         this.coachState.chosenDiscardId,
         this.coachState.context
       );
-      this.appendMessage('ai', reply, true, currentScope);
+      this.appendMessage('ai', reply, true, currentScope, contextKey);
     }
   }
 
@@ -577,14 +612,14 @@ class MahjongTrainerApp {
       .replace(/`(.+?)`/g, '<code>$1</code>');
   }
 
-  appendMessage(role, text, recordHistory = true, scope = 'game') {
+  appendMessage(role, text, recordHistory = true, scope = 'game', contextKey = 'none') {
     const div = document.createElement('div');
     div.className = `chat-msg chat-msg--${role}`;
     div.innerHTML = this.formatMarkdownLight(text);
     this.messagesEl.appendChild(div);
     this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
     if (recordHistory) {
-      this.chatHistory.push({ role, text, scope });
+      this.chatHistory.push({ role, text, scope, contextKey });
       if (this.chatHistory.length > 24) this.chatHistory.shift();
     }
     return div;

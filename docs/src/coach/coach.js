@@ -506,7 +506,13 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
 
   if (!isSpecialChiitoi && !isSpecialKokushi) {
     if (isHonor(best.discard)) {
-      reasons.push(`**${bestLabel}** は順子を作れない字牌のため、数牌より受け入れへの貢献が小さくなります。`);
+      if (best.discardRemaining === 1) {
+        reasons.push(`**${bestLabel}** はすでに2枚切れ（山残り1枚・ポン不可）の字牌のため、数牌や生牌の役牌を残して先に切るのが有利です。`);
+      } else if (best.discardRemaining === 2) {
+        reasons.push(`**${bestLabel}** はすでに1枚切れ（山残り2枚・重なっても残り1枚でポン難）の字牌のため、数牌や生牌の役牌を残して先に切る方が実戦期待値が高くなります。`);
+      } else {
+        reasons.push(`**${bestLabel}** は順子を作れない字牌のため、数牌より受け入れへの貢献が小さくなります。`);
+      }
     } else if (isTerminal(best.discard) && blkBefore.isolated.includes(best.discard)) {
       reasons.push(`**${bestLabel}** は端牌（1・9）の孤立牌で両面ターツを作りにくいため、先に処理するのがセオリーです。`);
     }
@@ -2147,7 +2153,24 @@ const MODERN_MAHJONG_THEORY_RULES = `【厳守する現代麻雀理論（統計�
 7. 絶対にやってはいけない誤回答の校正例（必ず守ること）
    - ×誤：「1萬は安全なので1萬から切る」 → ○正：「1萬は安全なので手元に残し、より危険な2萬を先に切る（危険牌の先切り）」
    - ×誤：「123索・789索がある手でタンヤオを狙える」「2萬を残すと12萬で一盃口が見える」 → ○正：「5ブロック厳密分解と『見込める要素』に実在する役・形だけを根拠に説明する」
-   - ×誤：「白ポン済み（非門前）でリーチ・平和を目指す」「南家の南をオタ風と呼ぶ」 → ○正：「『あなたの状態制約』と『場風・自風（役牌／オタ風）』を必ず参照して矛盾ゼロで答える」`;
+   - ×誤：「白ポン済み（非門前）でリーチ・平和を目指す」「南家の南をオタ風と呼ぶ」 → ○正：「『あなたの状態制約』と『場風・自風（役牌／オタ風）』を必ず参照して矛盾ゼロで答える」
+8. ユーザー打牌への迎合禁止・結論の一貫性
+   - 【ユーザーが選んだ打牌】が数理エンジンの1位（または押し引き推奨打牌）と異なる場合、ユーザーに気を遣って「ユーザーの打牌の方が正解・有利」と結論をひっくり返してはならない。
+   - 必ず「数理データの最善手（または押し引き推奨）」と「字牌の切れ枚数（生牌 vs 1枚切れ/2枚切れ）・赤ドラ枚数・ブロック数・安全度」を客観的に比較し、根拠ある期待値ベースで評価すること。`;
+
+function buildBoardSummaryLines(m4) {
+  if (!m4 || !Array.isArray(m4.allPlayersBoard) || m4.allPlayersBoard.length === 0) return '';
+  const rows = m4.allPlayersBoard.map((pl) => {
+    const windLbl = tileToShortLabel(pl.seatWind);
+    const meldsStr =
+      pl.openMelds && pl.openMelds.length > 0
+        ? ` / 副露:${pl.openMelds.map((m) => `${m.tiles.join('')}(${m.type === 'pon' || m.type === 'koutsu' ? 'ポン' : 'チー'})`).join('・')}`
+        : '';
+    const riverStr = pl.discards && pl.discards.length > 0 ? pl.discards.join(' ') : 'なし';
+    return `  ・${pl.name}(${windLbl}家${pl.isRiichi ? '・リーチ' : ''}): 河[${riverStr}]${meldsStr}`;
+  });
+  return rows.join('\n');
+}
 
 function buildBlocksSummaryLine(analysis) {
   if (!analysis || !analysis.currentBlocks) return '情報なし';
@@ -2369,6 +2392,8 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
       ldM4 && ldM4.threats?.length > 0 && ldM4.pushFold
         ? `\n- 当時の押し引き判定: ${ldM4.pushFold.stanceLabel}（推奨: ${tileToShortLabel(ldM4.pushFold.recommendedDiscard)}切り）`
         : '';
+    const ldBoardLines = buildBoardSummaryLines(ldM4);
+    const ldBoardBlock = ldBoardLines ? `\n- 当時の各家の河・副露:\n${ldBoardLines}` : '';
     const ldSafeLine = ldSafety ? `, 安全度:${ldSafety.label}(${ldSafety.score}点)` : '';
     const ldSpecialFlags = [];
     if (ld.wasRiichiBefore) ldSpecialFlags.push('リーチ宣言済みのためツモ切りのみ可能な強制打牌（評価対象外）');
@@ -2383,7 +2408,7 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
 - ユーザーが切った牌: ${ldTileLabel}切り (順位${ldCand?.rank ?? '-'}位, ${ldCand?.gradeLabel ?? ''}, ${ldCand ? SHANTEN_LABEL(ldCand.shanten) : ''}, 有効牌${ldCand?.ukeireKinds ?? '-'}種${ldCand?.ukeireCount ?? '-'}枚${ldSafeLine})${ldSpecialLine}
 - 当時の牌効率最善手: ${tileToShortLabel(ldBest.discard)}切り (有効牌${ldBest.ukeireKinds}種${ldBest.ukeireCount}枚)${ldPfLine}
 - 当時の打牌候補トップ5:
-${ldTop5}${ldDiffBlock}\n`;
+${ldTop5}${ldDiffBlock}${ldBoardBlock}\n`;
   }
 
   let match4Section = '';
@@ -2445,7 +2470,9 @@ ${ldTop5}${ldDiffBlock}\n`;
           : `トップまで${topGap.toLocaleString()}点 ／ ラスまで+${lastGap.toLocaleString()}点`;
       return `\n- あなたの現在順位: ${myRank}位（${gapDesc}）${m4.isAllLast ? ' 【⚠オーラス（最終局）】' : ''}`;
     })();
-    match4Section = `\n【4人対局の場況】\n- 局: ${m4.roundTitle}${m4.isAllLast ? '（オーラス）' : ''} / 残り山: ${m4.wallRemaining}枚${rankInfo}\n- あなたの副露: ${openMeldsText}\n- あなたの状態制約: ${stateFlags.join(' / ')}\n- 点棒・状態: ${scoreText}${waitsText}${riichiAdvText}${pfText}${claimText}\n`;
+    const boardLines = buildBoardSummaryLines(m4);
+    const boardBlock = boardLines ? `\n- 各家の河・副露（場に見えている牌）:\n${boardLines}` : '';
+    match4Section = `\n【4人対局の場況】\n- 局: ${m4.roundTitle}${m4.isAllLast ? '（オーラス）' : ''} / 残り山: ${m4.wallRemaining}枚${rankInfo}\n- あなたの副露: ${openMeldsText}\n- あなたの状態制約: ${stateFlags.join(' / ')}\n- 点棒・状態: ${scoreText}${waitsText}${riichiAdvText}${pfText}${claimText}${boardBlock}\n`;
   } else if (context.isRiichi) {
     match4Section = `\n【一人麻雀の状態制約】\n- リーチ宣言済み（ツモ切りのみ可）\n`;
   }
@@ -2500,7 +2527,199 @@ ${q}`;
 }
 
 /**
- * Google AI Studio の無料 Gemini API（マルチターン会話・混雑時自動リトライ＆別モデル切替対応）
+ * AI（Gemini）回答の自動検算ガード：
+ * 現代麻雀セオリーの逆転・非門前矛盾・1枚切れ字牌の生牌誤認・役牌/オタ風誤認・食い替え推奨・
+ * リーチ中の手出し推奨・劣位打牌への迎合を検出し、矛盾リストを返す。
+ */
+export function auditCoachReply(replyText, analysis, context = {}, userQuestion = '') {
+  const violations = [];
+  const text = String(replyText || '').trim();
+  if (!text || context.study) return { ok: true, violations };
+
+  const q = String(userQuestion || '');
+  const isPrevEval = Boolean(
+    context.lastDiscard &&
+      context.lastDiscard.analysis &&
+      /(1つ前|一つ前|直前|さっき|前の打牌|この1打|振り返)/.test(q)
+  );
+  const targetAnalysis = isPrevEval ? context.lastDiscard.analysis : analysis;
+  const targetContext = isPrevEval ? context.lastDiscard.context || context : context;
+  const m4 = targetContext.match4 || context.match4;
+
+  if (!targetAnalysis || !targetAnalysis.bestCandidate) return { ok: true, violations };
+
+  const sentences = text
+    .split(/[。！？\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const isOpen = Boolean(
+    (m4 && m4.meldCounts?.[0] > 0) || (targetAnalysis.currentBlocks?.fixedMelds || 0) > 0
+  );
+  const isRiichiLocked = Boolean(
+    isPrevEval ? context.lastDiscard.wasRiichiBefore : targetContext.isRiichi || m4?.riichiFlags?.[0]
+  );
+  const isDefenseMode = Boolean(
+    m4 && m4.threats?.length > 0 && (m4.pushFold?.stance === 'BETAORI' || m4.pushFold?.stance === 'MAWASHI')
+  );
+
+  // 1. 非門前（副露済み）なのに門前限定役を推奨している
+  if (isOpen) {
+    const menzenYakuRe = /(リーチ|立直|平和|ピンフ|門前ツモ|門前清自摸|一盃口|二盃口|七対子|国士無双)/;
+    const recVerbRe = /(狙|目指|かけ|可能|できま|残し|見込|付く|つく|優先|有利|おすすめ|推奨)/;
+    const negRe = /(できな|不可|消え|付かな|つかな|ない|戻れ|無理|失|崩れ|関係な|ではなく|以外|禁止|使えな)/;
+    for (const s of sentences) {
+      // 他家・相手のリーチへの言及（「相手リーチ」「対リーチ」「上家(リーチ中)」等）は自分の門前リーチ推奨ではないので除外
+      const sOwn = s
+        .replace(/(相手|他家|上家|下家|対面|親|子)[^。]{0,8}(リーチ|立直)(中|者|に対して|に対し|へ|から|が|して|を受け)?/g, '')
+        .replace(/(対|2人|二人|先制)(リーチ|立直)(中|者|に対して|に対し)?/g, '')
+        .replace(/[(（][^）)]*(対リーチ|リーチ中|リーチ者)[^）)]*[)）]/g, '');
+      if (menzenYakuRe.test(sOwn) && recVerbRe.test(sOwn) && !negRe.test(sOwn)) {
+        violations.push(`非門前（副露済み）の状態なのに門前限定役（リーチ・平和・一盃口・七対子等）を推奨しています：「${s.slice(0, 50)}」`);
+        break;
+      }
+    }
+  }
+
+  // 2. リーチ宣言済み（ツモ切り固定）なのに別牌の手出しを推奨している
+  if (isRiichiLocked) {
+    const tsumoId = isPrevEval ? context.lastDiscard.tileId : targetContext.tsumoTileId ?? m4?.tsumoTileId ?? null;
+    if (tsumoId !== null) {
+      const tsumoLbl = tileToShortLabel(tsumoId);
+      for (const s of sentences) {
+        if (/ツモ切り/.test(s) || /(できな|不可|固定|変更不可)/.test(s)) continue;
+        const m = s.match(/([1-9][萬筒索]|[東南西北白發発中])(切り|を切)/);
+        if (m && m[1] !== tsumoLbl && /(おすすめ|最善|正解|有利|切りましょう|切って)/.test(s)) {
+          violations.push(`リーチ宣言済みでツモ切り（${tsumoLbl}）しかできないのに、${m[1]}の手出しを推奨しています`);
+          break;
+        }
+      }
+    }
+  }
+
+  // 3. 食い替え禁止牌を推奨している
+  if (!isPrevEval && m4?.forbiddenDiscardIds && m4.forbiddenDiscardIds.size > 0) {
+    for (const fid of m4.forbiddenDiscardIds) {
+      const fLbl = tileToShortLabel(fid);
+      for (const s of sentences) {
+        if (
+          s.includes(fLbl) &&
+          new RegExp(`${fLbl}(切り|を切)`).test(s) &&
+          /(おすすめ|最善|正解|有利|切りましょう|切って)/.test(s) &&
+          !/(禁止|切れな|不可|食い替え|NG|ダメ)/.test(s)
+        ) {
+          violations.push(`鳴き直後の食い替え禁止牌（${fLbl}）の打牌を推奨しています`);
+          break;
+        }
+      }
+    }
+  }
+
+  // 4. 安全牌キープの論理逆転（「安全なので1萬から切る」等の誤セオリー）
+  if (!isDefenseMode) {
+    const badSafetyRe1 = /(安全度が高|より安全な|安全性の高い|安全な端)[^。]{0,22}(から先に切|を先に切|を先に処理|から切るのが)/;
+    const badSafetyRe2 = /(1萬|9萬|1筒|9筒|1索|9索|端牌|端っこ)[^。]{0,22}安全[^。]{0,22}(先に切|先に処理|から切)/;
+    for (const s of sentences) {
+      if (/(×誤|ではなく|ではなくて|誤り|間違い|逆)/.test(s)) continue;
+      if (badSafetyRe1.test(s) || badSafetyRe2.test(s)) {
+        violations.push(`安全度の論理が逆転しています（安全牌は手元に残し、危険度の高い内側の牌から先切りするのが現代麻雀のセオリーです）`);
+        break;
+      }
+    }
+  }
+
+  // 5. 1枚切れ・2枚切れ字牌を「生牌」と誤認している
+  for (const c of targetAnalysis.candidates) {
+    if (!isHonor(c.discard) || c.discardRemaining === undefined || c.discardRemaining >= 3) continue;
+    const lbl = tileToShortLabel(c.discard);
+    const liveClaimRe = new RegExp(`(生牌の${lbl}|${lbl}は生牌|${lbl}が生牌)`);
+    for (const s of sentences) {
+      if (
+        liveClaimRe.test(s) &&
+        !/(もし|仮に|であれば|なら|ではなく|ではない|じゃな)/.test(s)
+      ) {
+        const actualStatus = c.discardRemaining === 2 ? '1枚切れ（山残り2枚）' : c.discardRemaining === 1 ? '2枚切れ（山残り1枚）' : '枯れ（残り0枚）';
+        violations.push(`${lbl}はすでに${actualStatus}なのに「生牌」と誤認しています`);
+        break;
+      }
+    }
+  }
+
+  // 6. 場風・自風（役牌）とオタ風の誤認
+  const seatWind = targetContext.seatWind ?? m4?.seatWind ?? 27;
+  const roundWind = targetContext.roundWind ?? m4?.roundWind ?? 27;
+  for (const w of [27, 28, 29, 30]) {
+    const wLbl = tileToShortLabel(w);
+    const isYaku = w === seatWind || w === roundWind;
+    if (isYaku) {
+      const wrongOtaRe = new RegExp(`(${wLbl}はオタ風|オタ風の${wLbl}|${wLbl}がオタ風)`);
+      for (const s of sentences) {
+        if (wrongOtaRe.test(s) && !/(ではなく|ではない|じゃな|×誤)/.test(s)) {
+          violations.push(`${wLbl}は場風または自風の役牌なのに「オタ風」と誤認しています`);
+          break;
+        }
+      }
+    } else {
+      const wrongYakuRe = new RegExp(`(${wLbl}は役牌|役牌の${wLbl}|${wLbl}が役牌)`);
+      for (const s of sentences) {
+        if (wrongYakuRe.test(s) && !/(ではない|ではなく|じゃな|にならな|つかな|付かな|×誤)/.test(s)) {
+          violations.push(`${wLbl}はオタ風（客風牌）なのに「役牌」と誤認しています`);
+          break;
+        }
+      }
+    }
+  }
+
+  // 7. 直前打牌評価で劣位なユーザー打牌（赤ドラ誤切り／シャンテン戻し／1枚切れ残し等）を「最善・より有利」と迎合していないか
+  if (isPrevEval && !isDefenseMode && !isRiichiLocked) {
+    const ld = context.lastDiscard;
+    const best = targetAnalysis.bestCandidate;
+    const chosen = targetAnalysis.candidates.find((c) => c.discard === ld.tileId);
+    if (ld.wastedRedFive) {
+      const rLbl = tileToShortLabel(ld.tileId, true);
+      for (const s of sentences) {
+        if (/(最善|大正解|問題ありません|素晴らしい選択)/.test(s) && !/(通常|残す|損|もったいな|改善)/.test(text)) {
+          violations.push(`手牌に通常5があるのに赤ドラ（${rLbl}）を切った誤切りを指摘できていません`);
+          break;
+        }
+      }
+    } else if (chosen && best && chosen.discard !== best.discard) {
+      const isClearInferior =
+        chosen.isShantenBack ||
+        chosen.isOpenNoYaku ||
+        chosen.isFuritenDiscard ||
+        chosen.grade === 'miss' ||
+        (isHonor(chosen.discard) &&
+          isHonor(best.discard) &&
+          best.discardRemaining !== undefined &&
+          chosen.discardRemaining !== undefined &&
+          best.discardRemaining < chosen.discardRemaining);
+      if (isClearInferior) {
+        const cLbl = tileToShortLabel(chosen.discard);
+        const bLbl = tileToShortLabel(best.discard);
+        const praiseRe = new RegExp(
+          `${cLbl}切り(の方が(有利|良い|優れ|上回|正解|優秀)|が(最善|正解|一番良|ベスト|最も有利))`
+        );
+        for (const s of sentences) {
+          if (
+            praiseRe.test(s) &&
+            !/(もし|仮に|であれば|とは言えな|とは言えませ|ではない|ではなく|ではありません|より.*の方が|とは限ら)/.test(s)
+          ) {
+            violations.push(
+              `数理最善の${bLbl}切り（有効牌${best.ukeireCount}枚）よりも劣る${cLbl}切り（${chosen.rank}位・有効牌${chosen.ukeireCount}枚）を最善・有利と誤評価しています`
+            );
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: violations.length === 0, violations };
+}
+
+/**
+ * Google AI Studio の無料 Gemini API（マルチターン会話・混雑時自動リトライ＆別モデル切替・自動検算自己修正対応）
  */
 export async function askGeminiApi({
   apiKey,
@@ -2508,6 +2727,7 @@ export async function askGeminiApi({
   systemContext,
   history = [],
   userQuestion,
+  auditContext = null,
 }) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('APIキーが設定されていません');
@@ -2541,14 +2761,17 @@ ${systemContext}`,
   }));
   contents.push({ role: 'user', parts: [{ text: userQuestion }] });
 
-  const bodyJson = JSON.stringify({
-    systemInstruction,
-    contents,
-    generationConfig: {
-      temperature: 0.25,
-      maxOutputTokens: 1100,
-    },
-  });
+  const makeBody = (curContents) =>
+    JSON.stringify({
+      systemInstruction,
+      contents: curContents,
+      generationConfig: {
+        temperature: 0.25,
+        maxOutputTokens: 1100,
+      },
+    });
+
+  const bodyJson = makeBody(contents);
 
   // 選択モデルを最優先し、503/高負荷時は自動リトライ＆代替無料モデルへフォールバック
   const fallbackPool = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
@@ -2575,10 +2798,50 @@ ${systemContext}`,
 
       if (res.ok) {
         const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n');
-        if (text) return text;
-        lastError = new Error('Geminiからの応答が空でした');
-        continue;
+        let text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n');
+        if (!text) {
+          lastError = new Error('Geminiからの応答が空でした');
+          continue;
+        }
+        // 自動検算ガード：事実誤認・セオリー矛盾を検出したら1回だけ自動自己修正を実行
+        if (!isStudyContext && auditContext && auditContext.analysis) {
+          const check = auditCoachReply(text, auditContext.analysis, auditContext.context, userQuestion);
+          if (!check.ok) {
+            try {
+              const repairContents = [
+                ...contents,
+                { role: 'model', parts: [{ text }] },
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `【自動検算アラート】直前の回答に以下の事実誤認・現代麻雀セオリー矛盾が検出されました。\n${check.violations
+                        .map((v) => `・${v}`)
+                        .join('\n')}\n\nシステムコンテキストの厳密計算データに従い、ユーザーへの回答を矛盾ゼロで全面的に書き直してください（アラートの存在には触れず自然な回答のみ出力すること）。`,
+                    },
+                  ],
+                },
+              ];
+              const repairRes = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: makeBody(repairContents),
+              });
+              if (repairRes.ok) {
+                const repairData = await repairRes.json();
+                const repairedText = repairData?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n');
+                if (repairedText) {
+                  const recheck = auditCoachReply(repairedText, auditContext.analysis, auditContext.context, userQuestion);
+                  if (recheck.ok) return repairedText;
+                  text = `${repairedText}\n\n⚠️【数理エンジン検算補足】\n${recheck.violations.map((v) => `・${v}`).join('\n')}`;
+                }
+              }
+            } catch {
+              text = `${text}\n\n⚠️【数理エンジン検算補足】\n${check.violations.map((v) => `・${v}`).join('\n')}`;
+            }
+          }
+        }
+        return text;
       }
 
       let errDetail = `HTTP ${res.status}`;
@@ -2817,11 +3080,17 @@ export function generateOnePointAdvice(analysis, context = {}) {
       };
     }
     const shapeWord = best.ukeireCount >= 14 ? '広い1シャンテン' : '1シャンテン維持';
+    const cutHonorNote =
+      isHonor(best.discard) && best.discardRemaining === 1
+        ? `${bestLabel}はすでに2枚切れ（山残り1枚・ポン不可）のため優先して整理できます。`
+        : isHonor(best.discard) && best.discardRemaining === 2
+        ? `${bestLabel}はすでに1枚切れ（山残り2枚・重なってもポン難）のため優先して整理できます。`
+        : '';
     return {
       tag: '1シャンテン勝負所',
       tone: 'good',
       title: `${bestLabel}切りで${shapeWord}（有効牌${best.ukeireKinds}種${best.ukeireCount}枚${gwText}）`,
-      body: `${openNote}1シャンテンは「受け入れ枚数」と「最終形が両面になる確率（良形率）」の両立が最も重要な局面です。${
+      body: `${openNote}${cutHonorNote}1シャンテンは「受け入れ枚数」と「最終形が両面になる確率（良形率）」の両立が最も重要な局面です。${
         best.yakuPotential.length > 0 ? `見込める要素：${best.yakuPotential.join('・')}。` : ''
       }${kuikaeNote}`,
       askPrompt: `1シャンテンのここでなぜ${bestLabel}切りが一番良いのですか？`,
@@ -2843,6 +3112,10 @@ export function generateOnePointAdvice(analysis, context = {}) {
       isHonor(best.discard) && !isDragon(best.discard) && best.discard !== seatWind && best.discard !== roundWind;
     const tileHint = isOtakaze
       ? `${bestLabel}は役にならないオタ風のため最優先で整理できます。`
+      : isHonor(best.discard) && best.discardRemaining === 1
+      ? `${bestLabel}はすでに2枚切れ（山残り1枚・ポン不可）の字牌のため、数牌や生牌の役牌を残して先に切るのが有利です。`
+      : isHonor(best.discard) && best.discardRemaining === 2
+      ? `${bestLabel}はすでに1枚切れ（山残り2枚・重なっても残り1枚でポン難）の字牌のため、数牌や生牌の役牌を残して先に切る方が期待値が高いです。`
       : isHonor(best.discard)
       ? `${bestLabel}は順子を作れない字牌のため、数牌より先に切るのが効率的です。`
       : isTerminal(best.discard)
@@ -2861,11 +3134,17 @@ export function generateOnePointAdvice(analysis, context = {}) {
 
   // ちょうど5ブロック適正
   const isIsoBest = blk.isolated.includes(best.discard);
+  const idealHonorNote =
+    isHonor(best.discard) && best.discardRemaining === 1
+      ? `（${bestLabel}はすでに2枚切れ・ポン不可）`
+      : isHonor(best.discard) && best.discardRemaining === 2
+      ? `（${bestLabel}はすでに1枚切れ・山残2枚）`
+      : '';
   return {
     tag: '5ブロック適正',
     tone: 'info',
     title: `きれいな5ブロック — 余剰牌の ${bestLabel}切り（有効牌${best.ukeireCount}枚）`,
-    body: `${openNote}手牌が理想の5ブロックに整っています。${isIsoBest ? '孤立した' : ''}余剰牌の${bestLabel}を払って受け入れを最大化しましょう。${
+    body: `${openNote}手牌が理想の5ブロックに整っています。${isIsoBest ? '孤立した' : ''}余剰牌の${bestLabel}${idealHonorNote}を払って受け入れを最大化しましょう。${
       best.yakuPotential.length > 0 ? `狙える要素：${best.yakuPotential.join('・')}。` : ''
     }${kuikaeNote}`,
     askPrompt: `5ブロックで見ると、なぜ${bestLabel}が余剰牌なのですか？`,

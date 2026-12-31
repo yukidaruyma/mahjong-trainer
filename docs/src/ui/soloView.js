@@ -218,6 +218,7 @@ export class SoloTrainer {
       ? {
           turn: lastDisc.turn,
           tileId: lastDisc.tile.id,
+          isRed: Boolean(lastDisc.tile.isRed),
           wasRiichiBefore: Boolean(lastDisc.wasRiichiBefore),
           wastedRedFive: Boolean(lastDisc.wastedRedFive),
           analysis: lastDisc.analysisSnapshot,
@@ -226,6 +227,8 @@ export class SoloTrainer {
             doraIndicator: this.doraIndicator.id,
             turn: lastDisc.turn,
             isRiichi: Boolean(lastDisc.wasRiichiBefore),
+            seatWind: this.isDealer ? 27 : 28,
+            roundWind: 27,
           },
         }
       : null;

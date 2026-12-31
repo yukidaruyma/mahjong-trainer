@@ -89,6 +89,17 @@ export class Match4View {
       riichiFlags: g.players.map((x) => x.isRiichi),
       meldCounts: g.players.map((x) => x.openMelds.length),
       openMelds: p.openMelds,
+      allPlayersBoard: g.players.map((pl) => ({
+        seat: pl.seat,
+        name: pl.name,
+        seatWind: pl.seatWind,
+        isRiichi: pl.isRiichi,
+        discards: pl.discards.map((d) => tileToShortLabel(d.tile.id, d.tile.isRed)),
+        openMelds: pl.openMelds.map((m) => ({
+          type: m.type,
+          tiles: m.tiles.map((t) => tileToShortLabel(t.id, t.isRed)),
+        })),
+      })),
       forbiddenDiscardIds: p.justCalled ? new Set(p.forbiddenDiscardIds) : new Set(),
       isFuriten: g.isSeatFuriten(0),
       willBeFuriten: Boolean(g.playerWillBeFuriten),
@@ -875,6 +886,8 @@ export class Match4View {
               doraIndicator: this.game.doraIndicator.id,
               turn: snapTurn,
               isRiichi: wasRiichiBefore,
+              seatWind: snapMatch4.seatWind,
+              roundWind: snapMatch4.roundWind,
               match4: snapMatch4,
             },
           };
