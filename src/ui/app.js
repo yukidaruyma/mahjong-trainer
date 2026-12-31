@@ -131,13 +131,13 @@ class MahjongTrainerApp {
     try {
       const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       const deprecated = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', '']);
-      const model = !raw.model || deprecated.has(raw.model) ? 'gemini-3.5-flash-lite' : raw.model;
+      const model = !raw.model || deprecated.has(raw.model) ? 'gemini-3.5-flash' : raw.model;
       return {
         apiKey: raw.apiKey || '',
         model,
       };
     } catch {
-      return { apiKey: '', model: 'gemini-3.5-flash-lite' };
+      return { apiKey: '', model: 'gemini-3.5-flash' };
     }
   }
 
@@ -454,7 +454,7 @@ class MahjongTrainerApp {
       const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadController) return;
-        const key = 'janri_sw_reloaded_v24';
+        const key = 'janri_sw_reloaded_v25';
         try {
           if (sessionStorage.getItem(key)) return;
           sessionStorage.setItem(key, '1');

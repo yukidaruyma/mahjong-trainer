@@ -108,9 +108,11 @@ export function getDoraFromIndicator(indicatorId) {
 export function getIsolatedTileStrength(id, doraIds = [], seatWind = 27, roundWind = 27) {
   let score = 0;
   if (isHonor(id)) {
-    // 役牌はオタ風より価値が高い
-    if (isDragon(id) || id === seatWind || id === roundWind) {
-      score = 2.2;
+    // 連風牌（ダブ東等） ＞ 単役牌（白發中・自風・場風） ＞ 1・9 ＞ オタ風
+    if (id === seatWind && id === roundWind) {
+      score = 2.8;
+    } else if (isDragon(id) || id === seatWind || id === roundWind) {
+      score = 2.3;
     } else {
       score = 1.0;
     }

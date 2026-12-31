@@ -652,6 +652,32 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   const penchanTanyao = parseHandString('1256m3466p234678s');
   const penchanTanyaoAna = analyzeHand14(penchanTanyao.counts, { doraIds: [22], seatWind: 27, roundWind: 27 });
   assert.equal(penchanTanyaoAna.bestCandidate.discard, 0, 'タンヤオが成立する1256m3466p234678s では1萬(id=0)切りが1位であるべき');
+
+  // 45. ダブ東＞単役牌の孤立牌順序・生牌ドラ役牌のドラ危ペナルティ・4の4枚見え壁(2の両面否定)・Gemini厳密コンテキスト（5ブロック分解＋場風自風＋1位vs2位差分）
+  const doubleWindHand = parseHandString('234m456p678s34s88p15z'); // 東場東家: 1z(ダブ東) vs 5z(白)
+  const doubleWindAna = analyzeHand14(doubleWindHand.counts, { seatWind: 27, roundWind: 27 });
+  assert.equal(doubleWindAna.bestCandidate.discard, 31, 'ダブ東を残して単役牌の白(31)から切るべき');
+
+  const oppRiichiForDora = { name: '上家', isRiichi: true, isDealer: false, seatWind: 28, genbutsuSet: new Set([4]) };
+  const visDora = emptyCounts();
+  visDora[31] = 1; // 生牌の白（ドラ）
+  visDora[32] = 1; // 生牌の發（非ドラ）
+  visDora[3] = 4;  // 4mが4枚見え → 2mの両面3-4完全否定
+  const sWhiteDora = evaluateTileSafetyAgainst(31, oppRiichiForDora, visDora, { doraId: 31, roundWind: 27 });
+  const sGreenNorm = evaluateTileSafetyAgainst(32, oppRiichiForDora, visDora, { doraId: 31, roundWind: 27 });
+  assert.ok(sWhiteDora.score < sGreenNorm.score && sWhiteDora.label === 'ドラ危', '生牌ドラ役牌にドラ危ペナルティが付くべき');
+  const s2mWall4 = evaluateTileSafetyAgainst(1, { ...oppRiichiForDora, genbutsuSet: new Set() }, visDora, { roundWind: 27 });
+  assert.ok(s2mWall4.score >= 70 && s2mWall4.label === '壁2･8', `4m4枚見えの2mは壁2･8として高安全評価すべき: ${JSON.stringify(s2mWall4)}`);
+
+  const richCtx = buildSituationContextText(penchanAna, null, {
+    handTiles: penchanHand.tiles,
+    doraIndicator: 21,
+    turn: 6,
+    seatWind: 28,
+    roundWind: 27,
+  });
+  assert.ok(richCtx.includes('5ブロック厳密分解:') && richCtx.includes('場風:東 / 自風:南') && richCtx.includes('上位候補の厳密差分'),
+    'Geminiコンテキストに5ブロック分解・場風自風・上位候補の厳密差分が含まれるべき');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

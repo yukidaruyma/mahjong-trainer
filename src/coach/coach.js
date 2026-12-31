@@ -1902,6 +1902,107 @@ function buildStudyContextText(study) {
   return lines.join('\n');
 }
 
+const MODERN_MAHJONG_THEORY_RULES = `【厳守する現代麻雀理論（統計学のマージャン戦術・ウザク牌効率・現代麻雀技術論準拠）＆ハルシネーション禁止ルール】
+1. 厳密データ絶対遵守（暗算・推測禁止）
+   - シャンテン数・有効牌（種数・枚数）・5ブロック分解・場風/自風・役牌/オタ風・待ち牌・ドラ枚数・安全度・1位vs2位差分は、必ず下の【厳密計算による局面データ】の値をそのまま根拠にする。自分で再計算して食い違った数字を言わない。
+   - 現在の手牌構成に存在しない役・手変わり（成立しない一盃口・三色・一気通貫・タンヤオ・混一色など）を絶対に捏造しない。
+2. 場風・自風・役牌・オタ風の厳密区別
+   - 必ずデータ内の「場風・自風（役牌／オタ風）」に従う。自風・場風をオタ風と言ったり、オタ風を役牌と言ったりしない。
+3. 門前 vs 副露（非門前）の厳密区別
+   - 非門前（副露済み）のときは、立直（リーチ）・平和（ピンフ）・門前清自摸和・一盃口・二盃口・七対子・国士無双を絶対に勧めない。
+   - 食い下がり役（混一色3→2翻、三色・一通・チャンタ2→1翻、純チャン3→2翻、清一色6→5翻）と、副露時の役なしテンパイ（アガれない）に注意する。
+4. 現代麻雀の牌効率セオリー
+   - 5ブロック理論：4面子＋1雀頭＝5ブロックが基準。6ブロック過多（ターツオーバー）は最弱ブロックから払い、4ブロック不足は中央数牌（3〜7）を残す。
+   - 孤立牌の強さ順：ドラ ≫ 3・7 ＞ 4・5・6 ＞ 2・8 ＞ 連風牌（ダブ東等） ＞ 単役牌 ＞ 1・9 ＞ オタ風。
+   - ターツの強さ順：両面(8枚) ＝ リャンカン(8枚) ＞ フォロー付き愚形 ＞ カンチャン(4枚) ＞ ペンチャン(4枚)。二度受け（例：23と56で4が重複→12枚）のロスに注意。
+   - 最強複合形（中ぶくれ4556・4連形3456・亜両面4566・暗刻両面45666・5枚連続34567）を安易に壊さない。
+   - 不要ターツ落としの切り順（危険牌の先切り）：すでに両面等が揃った6ブロック1シャンテンから不要ペンチャン（12/89）やカンチャン（24/68）を払う場合、タンヤオ移行や変化の必要がなければ**危険度の高い内側の牌（2・8・4・6）から先切りし、安全な端寄りの牌（1・9・2・8）を1巡でも長く手元に残す**のがセオリー（1・9から切る利点は主に迷彩のみ）。
+   - 受け入れ差が1〜3枚程度なら、最終待ちが両面になる選択（良形率重視）が有利になりやすい。
+5. 現代麻雀の守備・ベタオリ・押し引きセオリー（絶対に論理を逆にしない！）
+   - 安全牌キープの鉄則：安全度の高い牌（現物・字牌・1・9）は「先に切る」のではなく「**手元に残して守備に使い、危険度の高い内側・中張牌（2〜8）を巡目が浅いうちに先切りする**」。絶対に逆の説明をしない。
+   - ベタオリ安全度順：現物(100%) ＞ 4枚見え字牌 ＞ 3枚見え字牌（単騎のみ） ＞ ノーチャンス(壁) ＞ 筋1・9 ＞ 2枚見えオタ風 ＞ 両筋4・5・6 ＞ 筋2・8 ＞ 2枚見え役牌 ＞ 筋3・7 ＞ ワンチャンス ＞ 生牌オタ風 ＞ 無筋1・9 ＞ 片筋4・5・6 ＞ 生牌役牌 ＞ 無筋2・8 ＞ 無筋3・7 ＞ 無筋4・5・6（最危険）。ドラ・ドラ周辺はさらに危険。
+   - 筋は両面待ち否定のみで、カンチャン・ペンチャン・シャンポン・単騎には当たる。片筋の4・5・6はもう片側の両面が残るため無筋1・9より危険なことも多い。
+   - 押し引き3原則：対先制リーチで「良形テンパイ」は押し有利、「2シャンテン以下」はほぼ100%ベタオリ、「愚形・安手の1シャンテン」から無筋押しは大幅マイナス。「空テン（残り0枚）」や「役なし副露テンパイ」から危険牌を押すのも損。
+6. リーチ・ダマテン・鳴き・特殊制約
+   - 門前テンパイで役なし・片アガリ・満貫未満なら愚形でも基本は先制即リーチが最強。ダマテン有力は「役あり＋ドラ3以上の満貫確定級」「愚形フリテンで手変わり待ち」「空テン（リーチ非推奨）」など限定的。
+   - 同じ5を切るなら通常5から切り、赤5（＋1翻）を必ず残す。
+   - ツモ和了可能なら即ツモ和了を案内、リーチ宣言済みならツモ切りのみ、食い替え禁止牌は打牌不可、フリテンはロン不可（ツモ和了のみ）。`;
+
+function buildBlocksSummaryLine(analysis) {
+  if (!analysis || !analysis.currentBlocks) return '情報なし';
+  const blk = analysis.currentBlocks;
+  const isChiitoi =
+    analysis.currentShantenDetail?.type === 'chiitoi' &&
+    analysis.currentShantenDetail.chiitoi < analysis.currentShantenDetail.standard;
+  const isKokushi =
+    analysis.currentShantenDetail?.type === 'kokushi' &&
+    analysis.currentShantenDetail.kokushi < analysis.currentShantenDetail.standard;
+  const parts = [];
+  if (blk.fixedMelds > 0) parts.push(`副露面子:${blk.fixedMelds}`);
+  if (blk.melds.length > 0) {
+    parts.push(`完成面子:${blk.melds.map((m) => `${formatTileList(m.tiles)}[${BLOCK_TYPE_JA[m.type]}]`).join('・')}`);
+  }
+  if (blk.pairs.length > 0) {
+    parts.push(`対子:${blk.pairs.map((p) => formatTileList(p.tiles)).join('・')}`);
+  }
+  if (blk.taatsu.length > 0) {
+    parts.push(`ターツ:${blk.taatsu.map((t) => `${formatTileList(t.tiles)}[${BLOCK_TYPE_JA[t.type]}]`).join('・')}`);
+  }
+  if (blk.isolated.length > 0) {
+    parts.push(`孤立牌:${blk.isolated.map((id) => tileToShortLabel(id)).join('・')}`);
+  }
+  const statusJa =
+    blk.blockStatus === 'ideal' ? '5ブロック適正' : blk.blockStatus === 'over' ? `${blk.blockCount}ブロック過多（ターツオーバー）` : `${blk.blockCount}ブロック不足`;
+  const routeNote = isChiitoi ? '【七対子ルート優先】' : isKokushi ? '【国士無双ルート優先】' : '';
+  return `${routeNote}${statusJa}（${parts.join(' / ')}）`;
+}
+
+function buildTopCandidateDiffs(analysis, m4) {
+  if (!analysis || !analysis.candidates || analysis.candidates.length < 2) return '';
+  const best = analysis.candidates[0];
+  const bestLabel = tileToShortLabel(best.discard);
+  const bestMap = new Map(best.ukeireTiles.filter((u) => u.remaining > 0).map((u) => [u.id, u.remaining]));
+  const lines = [];
+
+  for (const cand of analysis.candidates.slice(1, 4)) {
+    const cLabel = tileToShortLabel(cand.discard);
+    const notes = [];
+    if (cand.shanten > best.shanten) {
+      notes.push(`シャンテン戻し（${SHANTEN_LABEL(best.shanten)}→${SHANTEN_LABEL(cand.shanten)}）`);
+    } else {
+      const uDiff = best.ukeireCount - cand.ukeireCount;
+      if (uDiff > 0) notes.push(`有効牌-${uDiff}枚(${best.ukeireCount}→${cand.ukeireCount})`);
+      else if (uDiff < 0) notes.push(`有効牌+${-uDiff}枚(${best.ukeireCount}→${cand.ukeireCount})`);
+      else notes.push(`有効牌同数(${cand.ukeireCount}枚)`);
+
+      const cMap = new Map(cand.ukeireTiles.filter((u) => u.remaining > 0).map((u) => [u.id, u.remaining]));
+      const lost = [...bestMap.entries()].filter(([id]) => !cMap.has(id)).map(([id, r]) => `${tileToShortLabel(id)}(${r})`);
+      const gained = [...cMap.entries()].filter(([id]) => !bestMap.has(id)).map(([id, r]) => `${tileToShortLabel(id)}(${r})`);
+      if (lost.length > 0) notes.push(`${cLabel}切りで消える有効牌:${lost.slice(0, 5).join('・')}${lost.length > 5 ? '等' : ''}`);
+      if (gained.length > 0 && gained.length <= 4) notes.push(`増える有効牌:${gained.join('・')}`);
+
+      if (best.goodWaitRate !== null && cand.goodWaitRate !== null) {
+        const gDiff = Math.round((best.goodWaitRate - cand.goodWaitRate) * 100);
+        if (Math.abs(gDiff) >= 5) {
+          notes.push(`良形率:${bestLabel}${Math.round(best.goodWaitRate * 100)}% vs ${cLabel}${Math.round(cand.goodWaitRate * 100)}%`);
+        }
+      }
+      if (best.isSafeKeepTaatsuDrop && cand.isSafeKeepTaatsuDrop && uDiff === 0) {
+        notes.push(`不要ターツ落とし同数のため危険牌の${bestLabel}を先切りし安全な${cLabel}を手元に残すのが有利`);
+      }
+    }
+    if (cand.isDoraDiscard && !best.isDoraDiscard) notes.push(`${cLabel}はドラ切りの打点損`);
+    if (cand.isOpenNoYaku && !best.isOpenNoYaku) notes.push(`${cLabel}切りは副露役なしテンパイ`);
+    if (m4?.threats?.length > 0 && m4.safetyMap?.has(cand.discard) && m4.safetyMap?.has(best.discard)) {
+      const sBest = m4.safetyMap.get(best.discard);
+      const sCand = m4.safetyMap.get(cand.discard);
+      notes.push(`安全度:${bestLabel}[${sBest.label}/${sBest.score}] vs ${cLabel}[${sCand.label}/${sCand.score}]`);
+    }
+    lines.push(`- 1位(${bestLabel}) vs ${cand.rank}位(${cLabel}): ${notes.join(' ／ ')}`);
+  }
+  return lines.join('\n');
+}
+
 /**
  * 局面データをシステムコンテキスト文字列に整形（Gemini API & ワンクリックコピー共通）
  */
@@ -1919,24 +2020,53 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
   const turnStr = context.turn ? `${context.turn}巡目` : '中盤';
   const m4 = context.match4;
 
+  // 場風・自風・役牌・オタ風の明示（Geminiの自風・オタ風誤認を完全防止）
+  const seatWind = context.seatWind ?? m4?.seatWind ?? 27;
+  const roundWind = context.roundWind ?? m4?.roundWind ?? 27;
+  const windIds = [27, 28, 29, 30];
+  const yakuhaiIds = [...new Set([roundWind, seatWind, 31, 32, 33])];
+  const otakazeIds = windIds.filter((w) => w !== seatWind && w !== roundWind);
+  const windLine = `場風:${tileToShortLabel(roundWind)} / 自風:${tileToShortLabel(seatWind)}${
+    seatWind === 27 ? '（親）' : '（子）'
+  }（役牌:${yakuhaiIds.map((id) => tileToShortLabel(id)).join('・')} ／ オタ風:${otakazeIds.map((id) => tileToShortLabel(id)).join('・')}）`;
+
+  const blocksLine = buildBlocksSummaryLine(analysis);
+
   const isClaimPrompt = Boolean(m4 && m4.pendingClaim);
-  const topListText = isClaimPrompt
+  const isRoundEnded = Boolean(m4 && (m4.phase === 'round_over' || m4.phase === 'match_over'));
+  const topListText = isRoundEnded
+    ? '（この局／試合はすでに終了しています。直前の打牌の振り返りや終局結果の解説を行ってください）'
+    : isClaimPrompt
     ? '（現在は他家の打牌に対する鳴き・ロン判断中のため手牌13枚です。下の鳴き/ロン判断を基準に回答してください）'
     : analysis
     ? analysis.candidates
         .slice(0, 8)
         .map((c, idx) => {
-          const gw = c.goodWaitRate !== null ? `, 良形率: ${Math.round(c.goodWaitRate * 100)}%` : '';
+          const gw =
+            c.shanten === 0 && c.waitQuality
+              ? `, 待ち:${c.waitQuality}`
+              : c.goodWaitRate !== null
+              ? `, 良形率:${Math.round(c.goodWaitRate * 100)}%`
+              : '';
+          const yakuStr = c.isOpenNoYaku
+            ? ', ⚠副露役なし'
+            : c.yakuPotential?.length > 0
+            ? `, 見込める要素:${c.yakuPotential.join('・')}`
+            : '';
+          const doraStrCand = c.isDoraDiscard ? ', ⚠ドラ切り' : '';
           const sf =
             m4 && m4.threats.length > 0 && m4.safetyMap.has(c.discard)
-              ? `, 守備安全度: ${m4.safetyMap.get(c.discard).label}(${m4.safetyMap.get(c.discard).score}点)`
+              ? `, 守備安全度:${m4.safetyMap.get(c.discard).label}(${m4.safetyMap.get(c.discard).score}点)`
               : '';
           const safeKeepTag = c.isSafeKeepTaatsuDrop ? ', 不要ターツ落とし(危険牌先切り優先)' : '';
           const ukeList = formatUkeireSummary(c.ukeireTiles, 8);
-          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌: ${c.ukeireKinds}種${c.ukeireCount}枚${gw}${sf}${safeKeepTag} | 主な有効牌: ${ukeList}`;
+          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}・${c.gradeLabel}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌:${c.ukeireKinds}種${c.ukeireCount}枚${gw}${yakuStr}${doraStrCand}${sf}${safeKeepTag} | 主な有効牌:${ukeList}`;
         })
         .join('\n')
     : '（鳴き判断中のため牌効率候補なし）';
+
+  const topDiffs = !isClaimPrompt && !isRoundEnded ? buildTopCandidateDiffs(analysis, m4) : '';
+  const topDiffSection = topDiffs ? `\n【上位候補の厳密差分（推測せずここを根拠に比較すること）】\n${topDiffs}\n` : '';
 
   let lastDiscardSection = '';
   if (context.lastDiscard) {
@@ -1987,23 +2117,41 @@ ${ldTop5}\n`;
             .join(' / ')
         : 'なし（門前）';
     const stateFlags = [];
-    if (m4.meldCounts?.[0] > 0) stateFlags.push('非門前（リーチ・平和・七対子不可）');
+    if (m4.phase === 'round_over') stateFlags.push('局終了済み');
+    else if (m4.phase === 'match_over') stateFlags.push('東風戦終了済み');
+    if (m4.meldCounts?.[0] > 0) stateFlags.push('非門前（リーチ・平和・門前ツモ・一盃口・七対子不可）');
     else stateFlags.push('門前');
     if (m4.riichiFlags?.[0]) stateFlags.push('リーチ宣言済み（ツモ切りのみ可）');
-    if (m4.isFuriten) stateFlags.push('フリテン中（ロン不可・ツモ和了のみ）');
+    if (m4.isFuriten || m4.willBeFuriten) stateFlags.push('フリテン中（ロン不可・ツモ和了のみ）');
     if (m4.canTsumo) stateFlags.push('ツモ和了可能');
     else if (analysis?.isAgari) stateFlags.push('アガリ形だが役なし（ツモ和了不可）');
     if (m4.forbiddenDiscardIds && m4.forbiddenDiscardIds.size > 0) {
       const fLabels = [...m4.forbiddenDiscardIds].map((id) => tileToShortLabel(id)).join('・');
       stateFlags.push(`食い替え禁止牌: ${fLabels}`);
     }
+    const waitsText =
+      m4.waits?.length > 0
+        ? `\n- 現在の待ち牌: ${m4.waits.map((w) => `${tileToShortLabel(w.id)}(残${w.remaining}枚)`).join('・')}`
+        : '';
+    const riichiAdvText = m4.riichiAdvice
+      ? `\n- リーチvsダマ数理判定: ${m4.riichiAdvice.label}（${m4.riichiAdvice.reason}）`
+      : '';
+    const safeTopDetail =
+      m4.threats?.length > 0 && m4.safetyMap
+        ? [...m4.safetyMap.entries()]
+            .map(([id, info]) => ({ id, ...info }))
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 5)
+            .map((s) => `${tileToShortLabel(s.id)}[${s.label}/${s.score}点:${s.reason}]`)
+            .join(' ／ ')
+        : '警戒相手なし';
     const pfText = m4.pushFold
-      ? `\n- 押し引き数理判定: ${m4.pushFold.stanceLabel}（推奨打牌: ${tileToShortLabel(m4.pushFold.recommendedDiscard)}）\n- 安全牌上位: ${(m4.pushFold.safestDiscards || []).slice(0, 3).map((s) => `${tileToShortLabel(s.id)}[${s.label}]`).join('、') || '警戒相手なし'}`
+      ? `\n- 押し引き数理判定: ${m4.pushFold.stanceLabel}（推奨打牌: ${tileToShortLabel(m4.pushFold.recommendedDiscard)}）\n- 安全度上位詳細: ${safeTopDetail}`
       : '';
     const claimText = m4.pendingClaim
       ? `\n- 発生中の鳴き/ロン判断: ${tileToShortLabel(m4.pendingClaim.tile.id)} に対して ${m4.pendingClaim.callAdvice.label}（${m4.pendingClaim.callAdvice.reason}）`
       : '';
-    match4Section = `\n【4人対局の場況】\n- 局: ${m4.roundTitle} / 残り山: ${m4.wallRemaining}枚\n- あなたの副露: ${openMeldsText}\n- あなたの状態制約: ${stateFlags.join(' / ')}\n- 点棒・状態: ${scoreText}${pfText}${claimText}\n`;
+    match4Section = `\n【4人対局の場況】\n- 局: ${m4.roundTitle} / 残り山: ${m4.wallRemaining}枚\n- あなたの副露: ${openMeldsText}\n- あなたの状態制約: ${stateFlags.join(' / ')}\n- 点棒・状態: ${scoreText}${waitsText}${riichiAdvText}${pfText}${claimText}\n`;
   } else if (context.isRiichi) {
     match4Section = `\n【一人麻雀の状態制約】\n- リーチ宣言済み（ツモ切りのみ可）\n`;
   }
@@ -2011,10 +2159,12 @@ ${ldTop5}\n`;
   return `【現在の局面情報】
 - 手牌: ${handJa}（${handMpsz}）
 - 状況: ${turnStr} / ${doraStr}
+- ${windLine}
 - 現在のシャンテン数: ${analysis ? SHANTEN_LABEL(analysis.currentShanten) : '-'}
+- 5ブロック厳密分解: ${blocksLine}
 ${match4Section}${lastDiscardSection}
 【厳密計算による打牌候補】
-${topListText}`;
+${topListText}${topDiffSection}`;
 }
 
 export function buildGeminiPrompt(userQuestion, analysis, chosenDiscardId = null, context = {}) {
@@ -2024,7 +2174,7 @@ export function buildGeminiPrompt(userQuestion, analysis, chosenDiscardId = null
       userQuestion && userQuestion.trim()
         ? userQuestion.trim()
         : `現在開いている「${context.study.subLabel || context.study.chapterTitle}」について、初心者にも分かりやすくポイントを教えてください。`;
-    return `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した優しい麻雀コーチです。
+    return `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き・点数計算）に精通した優しい麻雀コーチです。
 現在私はアプリの「座学・役・点数」タブで以下の教材を学習しています。この内容をもとに、分かりやすく自然な会話口調で教えてください。
 
 ${ctxText}
@@ -2041,8 +2191,8 @@ ${q}`;
 
   return `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した優しい麻雀コーチです。
 以下の局面と、プログラムが厳密計算したデータをもとに、私と自然な会話でやり取りしてください。
-※受け入れ枚数・シャンテン数・安全度は以下の厳密計算データを正として参照し、計算を変えずに「なぜそれが良いのか／ダメなのか」を会話口調で分かりやすく教えてください。
-※守備の原則（安全度の高い1・9や字牌は手元に残し、危険度の高い内側の2〜8を先に切る＝危険牌の先切り）を逆に説明しないこと、また実際に成立しない役・手変わりを推測で捏造しないことを厳守してください。
+
+${MODERN_MAHJONG_THEORY_RULES}
 
 ${ctxText}
 
@@ -2072,16 +2222,13 @@ export async function askGeminiApi({
           ? `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き・点数計算）に精通した親しみやすい麻雀コーチです。
 ユーザーは現在「座学・役・点数」タブで教材を学習中です。一人麻雀や他タブの手牌ではなく、以下の「現在表示中の座学コンテンツ」を根拠として、質問の意図に寄り添った自然な会話口調で簡潔かつ的確に答えてください。
 ※有効牌カウントドリル等の数理計算結果が記載されている場合は、その厳密計算データを正として参照してください。
+※現代麻雀の原則（安全度の高い1・9や字牌は手元に残して危険牌を先切りする等）を逆に説明しないこと。
 
 ${systemContext}`
           : `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した親しみやすい麻雀コーチです。
 ユーザーからの質問には、テンプレートを繰り返すのではなく、質問の意図に寄り添った自然な会話口調で簡潔かつ的確に答えてください。
-以下の「厳密計算による局面データ」を必ず事実の根拠として参照し、枚数やシャンテン数を自分で暗算して間違えないようにしてください。
 
-【厳守する現代麻雀の論理ルール】
-- 守備の基本は「危険牌の先切り・安全牌キープ」です。1・9や字牌など安全度の高い牌は「先に切る」のではなく「1巡でも長く手元に残し」、より危険度の高い内側の中張牌（2〜8）を巡目が浅いうちに先に切ります。絶対に論理を逆にしないでください。
-- すでに両面ターツが揃った6ブロック1シャンテンから不要なペンチャン（12/89）やカンチャン（24/68）を落とす場合、タンヤオ移行や変化の必要がなければ内側の危険牌（2・8・4・6）から先切りするのが現代麻雀のセオリーです（1・9から切るメリットは主に迷彩のみ）。
-- 現在の手牌構成から数学的に成立しない手変わりや役（存在しない一盃口・三色・タンヤオなど）を推測で捏造しないでください。
+${MODERN_MAHJONG_THEORY_RULES}
 
 ${systemContext}`,
       },
@@ -2099,13 +2246,13 @@ ${systemContext}`,
     systemInstruction,
     contents,
     generationConfig: {
-      temperature: 0.6,
-      maxOutputTokens: 900,
+      temperature: 0.25,
+      maxOutputTokens: 1100,
     },
   });
 
   // 選択モデルを最優先し、503/高負荷時は自動リトライ＆代替無料モデルへフォールバック
-  const fallbackPool = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
+  const fallbackPool = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
   const tryModels = [model, ...fallbackPool.filter((m) => m !== model)];
   let lastError = null;
 

@@ -40,10 +40,14 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
 
   const vis = visibleCounts[tileId] || 0;
 
-  // 2. 字牌
+  // 2. 字牌（現代麻雀の統計放銃率＋ドラペナルティ対応）
   if (isHonor(tileId)) {
     const isYakuhaiForOpp =
       isDragon(tileId) || tileId === opponent.seatWind || tileId === roundWind;
+    let hScore = 56;
+    let hLabel = '生オタ風';
+    let hReason = '生牌のオタ風（両面には当たらないがシャンポン・単騎に注意）';
+
     if (vis >= 4) {
       return {
         score: 96,
@@ -51,31 +55,31 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
         label: '4枚見字',
         reason: '4枚すべて見えている字牌（国士無双以外に絶対当たらない）',
       };
+    } else if (vis === 3) {
+      hScore = 90;
+      hLabel = '3枚見字';
+      hReason = '3枚見えの字牌（シャンポンにならず単騎にしか当たらない極めて安全な牌）';
+    } else if (vis === 2) {
+      hScore = isYakuhaiForOpp ? 66 : 76;
+      hLabel = isYakuhaiForOpp ? '2枚役牌' : '2枚見字';
+      hReason = isYakuhaiForOpp
+        ? '2枚見えの役牌（残り2枚でシャンポン高打点リスクがわずかに残るため筋1･9・筋2･8より慎重に）'
+        : '2枚見えのオタ風（比較的通りやすい安全候補）';
+    } else if (isYakuhaiForOpp) {
+      hScore = 40;
+      hLabel = '生役牌';
+      hReason = '1枚も見えていない役牌（シャンポン・単騎で放銃すると高打点リスクあり）';
     }
-    if (vis === 3) {
-      return {
-        score: 90,
-        tier: 'high',
-        label: '3枚見字',
-        reason: '3枚見えの字牌（シャンポンにならず単騎にしか当たらない極めて安全な牌）',
-      };
+
+    if (tileId === doraId) {
+      hScore = Math.max(5, hScore - 14);
+      if (hScore < 40) hLabel = 'ドラ危';
+      hReason += '（ドラのため当たると高打点リスク大）';
     }
-    if (vis === 2) {
-      return {
-        score: isYakuhaiForOpp ? 72 : 78,
-        tier: 'high',
-        label: '2枚見字',
-        reason: '2枚見えの字牌（比較的通りやすい安全候補）',
-      };
-    }
-    return {
-      score: isYakuhaiForOpp ? 42 : 56,
-      tier: isYakuhaiForOpp ? 'warn' : 'mid',
-      label: isYakuhaiForOpp ? '生役牌' : '生オタ風',
-      reason: isYakuhaiForOpp
-        ? '1枚も見えていない役牌（シャンポン・単騎で放銃すると高打点リスクあり）'
-        : '生牌のオタ風（両面には当たらないがシャンポン・単騎に注意）',
-    };
+
+    const hTier =
+      hScore >= 95 ? 'safe' : hScore >= 70 ? 'high' : hScore >= 52 ? 'mid' : hScore >= 32 ? 'warn' : 'danger';
+    return { score: hScore, tier: hTier, label: hLabel, reason: hReason };
   }
 
   // 3. 数牌：筋（スジ）と壁（ノーチャンス / ワンチャンス）をチェック
@@ -120,9 +124,9 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
     if (vAt(3) >= 4) {
       isNoChance = true;
       wallDesc = '3が4枚見え（両面・カンチャンなし）';
-    } else if (vAt(4) >= 4 && vAt(3) >= 3) {
-      isOneChance = true;
-      wallDesc = 'ワンチャンス';
+    } else if (vAt(4) >= 4) {
+      isWall37 = true;
+      wallDesc = '4が4枚見え（3-4の両面待ち否定、カンチャン微警戒のみ）';
     } else if (vAt(3) === 3) {
       isOneChance = true;
       wallDesc = '3が3枚見え（ワンチャンス）';
@@ -163,6 +167,9 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
     if (vAt(7) >= 4) {
       isNoChance = true;
       wallDesc = '7が4枚見え（両面・カンチャンなし）';
+    } else if (vAt(6) >= 4) {
+      isWall37 = true;
+      wallDesc = '6が4枚見え（6-7の両面待ち否定、カンチャン微警戒のみ）';
     } else if (vAt(7) === 3) {
       isOneChance = true;
       wallDesc = '7が3枚見え（ワンチャンス）';
@@ -178,8 +185,8 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
     label = '壁(安)';
     reason = `${wallDesc}により順子待ちが否定された高安全牌`;
   } else if (isWall37) {
-    score = 74;
-    label = '壁3･7';
+    score = num === 2 || num === 8 ? 72 : 74;
+    label = num === 2 || num === 8 ? '壁2･8' : '壁3･7';
     reason = `${wallDesc}で両面待ちが否定された安全寄りの牌`;
   } else if (isFullSuji) {
     if (num === 1 || num === 9) {
