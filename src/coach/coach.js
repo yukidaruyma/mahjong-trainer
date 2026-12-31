@@ -1145,7 +1145,7 @@ function answerStudyLocalQuestion(question, study, context = {}) {
 
     if (
       study.chapterId === 'efficiency' &&
-      /(牌効率マスター道場|道場|全体|まとめ|一覧|概要|何から|進め方|おすすめ|勉強法|このページ|教えて|わかりやすく|簡単に|要点|ポイント)/.test(q)
+      /(牌効率マスター道場|道場|全体|まとめ|一覧|概要|何から|進め方|おすすめ|勉強法|このページ|教えて|わかりやすく|簡単に|要点|ポイント|解説|内容|今見て|ここ)/.test(q)
     ) {
       const roadmap = lessons.map((ls) => `・**${ls.step}**：${ls.title}（${ls.keyRule}）`).join('\n');
       return [
@@ -1166,7 +1166,7 @@ function answerStudyLocalQuestion(question, study, context = {}) {
     if (/(スタッツ|和了率|放銃率|目安|何%|数値)/.test(q)) {
       return '**【強者のスタッツ目安（4人麻雀）】**\n\n・**和了率**：21〜24%\n・**放銃率**：11〜13%\n・**健康診断ライン**：「和了率 − 放銃率 ≧ 10%」\n\nアガリを増やすだけでなく、放銃を11〜13%台に抑える守備力との両立が強者の共通点です。';
     }
-    if (/(5大能力|五大能力|必要な力|スキル|何が大事|まとめ|ポイント|教えて|わかりやすく|簡単に|このページ|強い|本質|期待値)/.test(q)) {
+    if (/(5大能力|五大能力|必要な力|スキル|何が大事|まとめ|ポイント|教えて|わかりやすく|簡単に|このページ|強い|本質|期待値|解説|内容|今見て|ここ)/.test(q)) {
       const secLines = study.sections
         .map((s) => {
           const body = (s.body || []).join('\n');
@@ -1199,7 +1199,7 @@ function answerStudyLocalQuestion(question, study, context = {}) {
           .join('\n');
       }
     }
-    if (/(必須4役|まず覚え|最初|おすすめ|初心者|よく出る|頻出|まとめ|一覧|ポイント|教えて|わかりやすく|簡単に)/.test(q)) {
+    if (/(必須4役|まず覚え|最初|おすすめ|初心者|よく出る|頻出|まとめ|一覧|ポイント|教えて|わかりやすく|簡単に|解説|内容|今見て|ここ)/.test(q)) {
       const must4 = study.allYaku.filter((y) => y.tier === '必須4役');
       const list = must4.map((y) => `・**${y.name}**（${y.han}・${y.naki}）：${y.desc}`).join('\n');
       return [
@@ -1242,7 +1242,7 @@ function answerStudyLocalQuestion(question, study, context = {}) {
         `解説：${qz.explanation}`,
       ].join('\n');
     }
-    if (/(符|20符|25符|30符|40符|覚え方|コツ|計算機|今の設定|早見表|ポイント|教えて|わかりやすく|簡単に)/.test(q)) {
+    if (/(符|20符|25符|30符|40符|覚え方|コツ|計算機|今の設定|早見表|ポイント|教えて|わかりやすく|簡単に|解説|内容|今見て|ここ)/.test(q)) {
       const calcLine = sc.invalidComboReason
         ? `現在の計算機設定（${sc.calcDealer ? '親' : '子'}・${sc.calcTsumo ? 'ツモ' : 'ロン'}・${sc.calcHan}翻${sc.calcFu}符）：ルール上存在しない組み合わせ（${sc.invalidComboReason}）`
         : `現在の計算機設定（${sc.calcDealer ? '親' : '子'}・${sc.calcTsumo ? 'ツモ' : 'ロン'}・${sc.calcHan}翻${sc.calcHan >= 5 ? '' : `${sc.calcFu}符`}）：**${sc.calcResult?.text || '-'}**（合計 ${sc.calcResult?.total?.toLocaleString() || '-'}点）`;
@@ -1261,7 +1261,7 @@ function answerStudyLocalQuestion(question, study, context = {}) {
 
   // 4. 「5. 守備（ベタオリ）＆押し引き入門」章
   if (study.chapterId === 'defense' && study.sections?.length > 0) {
-    if (/(安全度|ランキング|順位|ベタオリ|押し引き|3原則|三原則|基本|基準|ポイント|教えて|わかりやすく|簡単に|このページ)/.test(q)) {
+    if (/(安全度|ランキング|順位|ベタオリ|押し引き|3原則|三原則|基本|基準|ポイント|教えて|わかりやすく|簡単に|このページ|解説|内容|今見て|ここ)/.test(q)) {
       const secLines = study.sections
         .map((s) => {
           const bullets = (s.bullets || []).map((b) => `・${b}`).join('\n');

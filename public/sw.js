@@ -3,7 +3,7 @@
  * Network-first 戦略で常に最新版を取得し、オフライン時はキャッシュから起動
  */
 
-const CACHE_NAME = 'janri-mahjong-v22';
+const CACHE_NAME = 'janri-mahjong-v23';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -29,7 +29,15 @@ const CORE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        CORE_ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' }))
+            .then((res) => (res && res.status === 200 ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
