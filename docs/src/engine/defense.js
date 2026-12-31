@@ -381,6 +381,12 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
         summary = `相手リーチに対してこちらは${reasonTag}のため、危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押す見返りがありません。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう。`;
         recommendedDiscard = safest.id;
       }
+    } else if (riichiThreats.length >= 2 && !isGoodWait && doraCount < 2 && bestSafety.score < 70) {
+      const safeWord = safest.score >= 52 ? '安全牌' : '手牌の中で最もマシな牌';
+      stance = 'BETAORI';
+      stanceLabel = 'ベタオリ推奨（2人リーチ対愚形）';
+      summary = `2人からリーチがかかっており放銃リスクが倍増しています。愚形・安手テンパイから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスのため、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）からオリるのが賢明です。`;
+      recommendedDiscard = safest.id;
     } else if (isGoodWait || highValue || bestSafety.score >= 70) {
       stance = 'PUSH';
       stanceLabel = '押し推奨（テンパイ勝負）';
@@ -510,6 +516,21 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
     };
   }
 
+  if (opponentRiichiCount >= 2) {
+    if (isGoodWait || doraCount >= 2) {
+      return {
+        recommend: 'RIICHI',
+        label: '追いかけリーチ有力（対2人リーチ・勝負手）',
+        reason: '2人リーチ相手でも良形または高打点（ドラ2以上）の勝負手なら、リーチで打点を引き上げてめくり合う価値があります。',
+      };
+    }
+    return {
+      recommend: 'DAMA',
+      label: 'ダマテン／オリ検討（対2人リーチ）',
+      reason: '2人リーチに対して愚形・安手で追いかけリーチすると放銃リスクが非常に高くなります。危険牌を引いたらオリられるダマテンが安全です。',
+    };
+  }
+
   if (isGoodWait || isDealer || doraCount >= 1) {
     return {
       recommend: 'RIICHI',
@@ -529,7 +550,15 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
  * 鳴き（ポン・チー）の推奨判断（門前時／すでに副露済み時を明確に区別）
  */
 export function evaluateCallDecision(closedCounts, openMelds, callOption, opts = {}) {
-  const { doraId = -1, seatWind = 27, roundWind = 27, turn = 6, opponentRiichiCount = 0 } = opts;
+  const {
+    doraId = -1,
+    redFiveCount = 0,
+    calledTileIsRed = false,
+    seatWind = 27,
+    roundWind = 27,
+    turn = 6,
+    opponentRiichiCount = 0,
+  } = opts;
   const alreadyOpen = openMelds.length > 0;
   const currentSh = calculateShanten(closedCounts, openMelds.length).shanten;
   const callName = callOption.type === 'pon' ? 'ポン' : 'チー';
@@ -592,8 +621,8 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     }
   }
 
-  // ドラ枚数
-  let doraTotal = 0;
+  // ドラ枚数（表ドラ＋赤ドラ＋鳴く牌が赤5の場合も合算）
+  let doraTotal = redFiveCount + (calledTileIsRed ? 1 : 0);
   if (doraId >= 0) {
     doraTotal += closedCounts[doraId] || 0;
     if (tileId === doraId) doraTotal++;
@@ -603,6 +632,10 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
       }
     }
   }
+  const hasYakuhaiPairOrKoutsu =
+    hasConfirmedYakuhai ||
+    isYakuhaiPon ||
+    [27, 28, 29, 30, 31, 32, 33].some((id) => isYakuhaiTile(id) && afterCounts[id] >= 2);
 
   // 0. すでにテンパイ済み（currentSh === 0）の場合：無駄鳴き・良形崩しを防止！
   if (currentSh === 0) {
@@ -683,12 +716,14 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     ];
     let tenpaiHasAnyYaku = false;
     let tenpaiHasFullYaku = false;
-    for (let d = 0; d < 34 && !tenpaiHasFullYaku; d++) {
+    let bestFullYakuWaitTiles = 0;
+    for (let d = 0; d < 34; d++) {
       if (afterCounts[d] === 0) continue;
       afterCounts[d]--;
       if (calculateShanten(afterCounts, nextOpenMelds.length).shanten === 0) {
         let waitCnt = 0;
         let validCnt = 0;
+        let validTileSum = 0;
         for (let w = 0; w < 34; w++) {
           if (afterCounts[w] >= 4) continue;
           afterCounts[w]++;
@@ -703,12 +738,18 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
               seatWind,
               roundWind,
             });
-            if (ev.isValid) validCnt++;
+            if (ev.isValid) {
+              validCnt++;
+              validTileSum += 4 - (afterCounts[w] - 1);
+            }
           }
           afterCounts[w]--;
         }
         if (validCnt > 0) tenpaiHasAnyYaku = true;
-        if (waitCnt > 0 && validCnt === waitCnt) tenpaiHasFullYaku = true;
+        if (waitCnt > 0 && validCnt === waitCnt) {
+          tenpaiHasFullYaku = true;
+          if (validTileSum > bestFullYakuWaitTiles) bestFullYakuWaitTiles = validTileSum;
+        }
       }
       afterCounts[d]++;
     }
@@ -721,6 +762,30 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
       };
     }
     if (tenpaiHasFullYaku || alreadyOpen || isYakuhaiPon) {
+      // 門前から序盤に「ドラ0・愚形4枚以下」の1,000点テンパイへ鳴くのはリーチ・平和・ツモを失う損になりやすい
+      if (
+        !alreadyOpen &&
+        !isYakuhaiPon &&
+        opponentRiichiCount === 0 &&
+        doraTotal === 0 &&
+        turn <= 7 &&
+        bestFullYakuWaitTiles > 0 &&
+        bestFullYakuWaitTiles <= 4
+      ) {
+        return {
+          recommend: 'SKIP',
+          label: 'スルー推奨（門前重視・安手愚形）',
+          reason: '鳴いて即テンパイにはなりますが、序盤でドラなし・愚形待ち（最大4枚以下）の1,000点手になってしまうため、門前リーチで打点と良形変化を狙う方が期待値が高いです。',
+        };
+      }
+      // 相手リーチ中に門前からドラ0・愚形テンパイへ鳴くと守備力が激減する
+      if (!alreadyOpen && !isYakuhaiPon && opponentRiichiCount > 0 && doraTotal === 0 && bestFullYakuWaitTiles <= 4) {
+        return {
+          recommend: 'SKIP',
+          label: 'スルー推奨（相手リーチ対安手愚形）',
+          reason: '相手がリーチ中に門前からドラなしの愚形テンパイへ鳴くと、手牌が短くなり放銃リスクに見合いません。ここはスルーが安全です。',
+        };
+      }
       return {
         recommend: 'CALL',
         label: `${callName}推奨（即テンパイ）`,
@@ -761,12 +826,19 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     };
   }
 
-  // 5. 門前からの高打点仕掛け（ドラ2以上＋喰いタン可能）
+  // 5. 門前からの高打点仕掛け（ドラ2以上＋喰いタン可能、または混一色1シャンテン仕掛け）
   if (improvesShanten && doraTotal >= 2 && allTanyaoPossible) {
     return {
       recommend: 'CALL',
       label: `${callName}有力（ドラ${doraTotal}・速度重視）`,
-      reason: `ドラが${doraTotal}枚あり鳴いても高打点が見込めます。喰いタンでスピードを上げて先制アガリを狙う価値が高いです。`,
+      reason: `ドラ（赤含む）が${doraTotal}枚あり鳴いても高打点が見込めます。喰いタンでスピードを上げて先制アガリを狙う価値が高いです。`,
+    };
+  }
+  if (improvesShanten && isHonitsuPossible && minShAfter <= 1 && (hasYakuhaiPairOrKoutsu || doraTotal >= 1)) {
+    return {
+      recommend: 'CALL',
+      label: `${callName}有力（混一色1シャンテン）`,
+      reason: '混一色（ホンイツ）で高打点が見込める形から1シャンテンへ進みます。現代麻雀ではスピードと打点を両立できる強力な仕掛けです。',
     };
   }
 

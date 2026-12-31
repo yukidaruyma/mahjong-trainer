@@ -678,6 +678,67 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   });
   assert.ok(richCtx.includes('5ブロック厳密分解:') && richCtx.includes('場風:東 / 自風:南') && richCtx.includes('上位候補の厳密差分'),
     'Geminiコンテキストに5ブロック分解・場風自風・上位候補の厳密差分が含まれるべき');
+
+  // 46. 鳴き判断：赤5を2枚持つ喰いタン(1シャンテンへ進む)はドラ2としてCALL推奨
+  const redTanyaoClosed = parseHandString('23m456p3578s44s').counts; // 11枚? → 13枚に調整: 23m 456p 35s 78s 44s 2p (12枚) → 13枚: 23m 456p 35s 67s 44p 8p
+  const red13 = parseHandString('23m456p35s67s44p88p').counts; // 23m+456p+35s+67s+44p+88p (13枚・1シャンテン)
+  const chi4mOpt = { type: 'chi', targetTileId: 3, consumeIds: [1, 2], meldTiles: [1, 2, 3] }; // 234m
+  const advRedTanyao = evaluateCallDecision(red13, [], chi4mOpt, {
+    doraId: 27, // 表ドラなし
+    redFiveCount: 2, // 赤5が2枚！
+    seatWind: 28,
+    roundWind: 27,
+    turn: 5,
+  });
+  assert.equal(advRedTanyao.recommend, 'CALL', '赤5を2枚持つ喰いタン仕掛けはドラ2としてCALL推奨であるべき');
+
+  // 47. 門前から序盤(turn=4)に「ドラ0・愚形4枚以下」の1,000点タンヤオテンパイ鳴きはSKIP推奨（門前リーチ重視）
+  // 234m 456p 24s 56s 88p (13枚・1シャンテン): 7sをチーすると24sカンチャン3s待ち(4枚)ドラ0の1000点テンパイ
+  const cheapGukeiClosed = parseHandString('234m456p24s56s88p7p').counts; // 13枚
+  const chi7sOpt = { type: 'chi', targetTileId: 24, consumeIds: [22, 23], meldTiles: [22, 23, 24] }; // 567s
+  const advCheapGukei = evaluateCallDecision(cheapGukeiClosed, [], chi7sOpt, {
+    doraId: 27,
+    redFiveCount: 0,
+    seatWind: 28,
+    roundWind: 27,
+    turn: 4,
+  });
+  assert.equal(advCheapGukei.recommend, 'SKIP', '序盤ドラ0・愚形4枚の1000点門前鳴きは門前リーチ重視でSKIP推奨であるべき');
+
+  // 48. 2人リーチに対する愚形安手テンパイはBETAORI／ダマ検討になること
+  const oppR1 = { name: '下家', isRiichi: true, isDealer: false, seatWind: 28, genbutsuSet: new Set([27]) };
+  const oppR2 = { name: '上家', isRiichi: true, isDealer: false, seatWind: 30, genbutsuSet: new Set([27]) };
+  const gukei14 = parseHandString('24m456p678s123s88p1z'); // 1z(現物)切りで3mカンチャン4枚待ち、5m切りだと仮定してmusuji
+  const gukei14Musuji = parseHandString('24m456p678s123s88p5p'); // 5p(超危険)切りで3mカンチャン待ち、1m等あり
+  const gukeiAna = analyzeHand14(gukei14Musuji.counts, { seatWind: 28, roundWind: 27 });
+  const visTwoR = emptyCounts();
+  const safeTwoR = evaluateHandSafety([...new Set(gukei14Musuji.ids)], [oppR1, oppR2], visTwoR);
+  const pfTwoR = evaluatePushFold(gukeiAna, [oppR1, oppR2], safeTwoR, { doraCount: 0, turn: 10 });
+  assert.equal(pfTwoR.stance, 'BETAORI', `2人リーチ対愚形安手テンパイの無筋切りはBETAORI推奨であるべき: ${pfTwoR.stanceLabel}`);
+  const rdTwoR = evaluateRiichiDecision(gukeiAna.bestCandidate, {
+    doraCount: 1,
+    hasNaturalYaku: true,
+    allWaitsHaveYaku: true,
+    opponentRiichiCount: 2,
+  });
+  assert.equal(rdTwoR.recommend, 'DAMA', '2人リーチ対愚形ドラ1は追いかけリーチよりダマ/オリ検討であるべき');
+
+  // 49. evaluateYakuPotential で三色同順・一盃口・対々和・三暗刻を正確に認識すること
+  const sanshoku13 = parseHandString('234m234p234s67s88p').counts;
+  const ypSanshoku = evaluateYakuPotential(sanshoku13, { shanten: 0 });
+  assert.ok(ypSanshoku.potential.includes('三色同順'), `三色同順を認識すべき: ${JSON.stringify(ypSanshoku.potential)}`);
+  const iipeiko13 = parseHandString('223344m567p67s88p').counts;
+  const ypIipeiko = evaluateYakuPotential(iipeiko13, { shanten: 0 });
+  assert.ok(ypIipeiko.potential.includes('一盃口'), `一盃口を認識すべき: ${JSON.stringify(ypIipeiko.potential)}`);
+  const toitoi13 = parseHandString('222m555p888s33s66z').counts;
+  const ypToitoi = evaluateYakuPotential(toitoi13, { shanten: 0 });
+  assert.ok(ypToitoi.potential.includes('三暗刻') && ypToitoi.potential.includes('対々和'), `三暗刻・対々和を認識すべき: ${JSON.stringify(ypToitoi.potential)}`);
+
+  // 50. 先生のワンポイントで6ブロック不要ターツ落とし時の「危険牌の先切り」を解説し、戦術用語辞典も回答できること
+  const tipSafeKeep = generateOnePointAdvice(penchanAna, { handTiles: penchanHand.tiles, doraIndicator: 21, turn: 6 });
+  assert.ok(tipSafeKeep && tipSafeKeep.tag === '危険牌の先切り' && tipSafeKeep.title.includes('2萬'), `危険牌の先切りワンポイントが出るべき: ${JSON.stringify(tipSafeKeep)}`);
+  const ansSakigiri = answerLocalQuestion('危険牌の先切りとは？', penchanAna, null, { handTiles: penchanHand.tiles });
+  assert.ok(ansSakigiri.includes('安全牌') && ansSakigiri.includes('先に切り'), `危険牌の先切り用語解説が返るべき: ${ansSakigiri}`);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

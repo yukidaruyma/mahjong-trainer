@@ -81,6 +81,8 @@ export class Match4View {
       phase: g.phase,
       roundResult: g.roundResult,
       roundTitle: g.getRoundTitle(),
+      isAllLast: g.roundIndex + 1 >= g.totalRounds,
+      rankings: g.getRankings(),
       wallRemaining: g.wall.length,
       scores: g.scores,
       playerNames: g.players.map((x) => x.name),

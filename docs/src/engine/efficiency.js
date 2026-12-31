@@ -322,10 +322,29 @@ export function evaluateYakuPotential(counts13, options = {}) {
       isolatedHonorCount <= maxIsoHonors &&
       totalHonorCount <= 2 &&
       blocks.badTaatsuCount === 0 &&
-      blocks.ryanmenCount >= 1
+      blocks.ryanmenCount >= 1 &&
+      (shanten !== 0 || blocks.pairs.length === 1)
     ) {
       potential.push('平和(ピンフ)');
       bonusScore += 1.1;
+    }
+
+    // 一盃口（門前限定：完成順子に同一順子ペアがある）
+    const shuntsuCounts = new Map();
+    for (const m of blocks.melds) {
+      if (m.type === 'shuntsu') {
+        const k = m.tiles[0];
+        shuntsuCounts.set(k, (shuntsuCounts.get(k) || 0) + 1);
+      }
+    }
+    let iipeikoPairs = 0;
+    for (const cnt of shuntsuCounts.values()) iipeikoPairs += Math.floor(cnt / 2);
+    if (iipeikoPairs >= 2) {
+      potential.push('二盃口');
+      bonusScore += 2.2;
+    } else if (iipeikoPairs === 1) {
+      potential.push('一盃口');
+      bonusScore += 0.9;
     }
 
     // 七対子適性：門前限定！
@@ -395,6 +414,67 @@ export function evaluateYakuPotential(counts13, options = {}) {
     }
     if (uniq >= 7) {
       potential.push('一気通貫の種');
+      bonusScore += 0.7;
+    }
+  }
+
+  // 三色同順 / 三色狙い（3スートすべてに同じ開始数字の順子・ターツが揃っているか）
+  const blocksForSpecial = analyzeBlocks(counts13, actualFixedMelds);
+  const openShuntsuNums = [new Set(), new Set(), new Set()];
+  let openHasNonShuntsu = false;
+  for (const m of openMelds) {
+    const ids = (m.tiles || []).map((t) => (typeof t === 'number' ? t : t.id)).sort((a, b) => a - b);
+    if ((m.type === 'chi' || m.type === 'shuntsu') && ids.length === 3) {
+      openShuntsuNums[getSuit(ids[0])].add(getNumber(ids[0]));
+    } else {
+      openHasNonShuntsu = true;
+    }
+  }
+  const hasSuitSeq = (s, startNum) => {
+    if (openShuntsuNums[s].has(startNum)) return 2; // 副露で確定
+    const base = s * 9 + (startNum - 1);
+    const c0 = counts13[base] > 0 ? 1 : 0;
+    const c1 = counts13[base + 1] > 0 ? 1 : 0;
+    const c2 = counts13[base + 2] > 0 ? 1 : 0;
+    if (c0 + c1 + c2 === 3) return 2; // 門前で完成
+    if (c0 + c1 + c2 === 2) return 1; // ターツあり
+    return 0;
+  };
+  for (let startNum = 1; startNum <= 7; startNum++) {
+    const st0 = hasSuitSeq(0, startNum);
+    const st1 = hasSuitSeq(1, startNum);
+    const st2 = hasSuitSeq(2, startNum);
+    if (st0 === 2 && st1 === 2 && st2 === 2) {
+      potential.push('三色同順');
+      bonusScore += isMenzen ? 1.8 : 1.0;
+      break;
+    } else if ((shanten === null || shanten >= 1) && st0 >= 1 && st1 >= 1 && st2 >= 1 && st0 + st1 + st2 >= 5) {
+      potential.push('三色狙い');
+      bonusScore += isMenzen ? 0.8 : 0.4;
+      break;
+    }
+  }
+
+  // 対々和・三暗刻（副露に順子がなく、刻子主体であること。七対子テンパイを誤認しない）
+  const openHasShuntsu = openMelds.some((m) => m.type === 'chi' || m.type === 'shuntsu');
+  const closedKoutsuCnt = blocksForSpecial.melds.filter((m) => m.type === 'koutsu').length;
+  const openKoutsuCnt = openMelds.filter((m) => m.type === 'pon' || m.type === 'koutsu').length;
+  const totalKoutsuCnt = openKoutsuCnt + closedKoutsuCnt;
+  if (closedKoutsuCnt >= 3) {
+    potential.push('三暗刻');
+    bonusScore += 1.5;
+  }
+  if (!openHasShuntsu && blocksForSpecial.taatsu.length === 0) {
+    if (totalKoutsuCnt >= 3 && blocksForSpecial.pairs.length >= 1) {
+      potential.push('対々和');
+      bonusScore += 1.4;
+    } else if (
+      (shanten === null || shanten >= 1) &&
+      totalKoutsuCnt >= 1 &&
+      totalKoutsuCnt + blocksForSpecial.pairs.length >= 4 &&
+      blocksForSpecial.pairs.length <= 4
+    ) {
+      potential.push('対々和狙い');
       bonusScore += 0.7;
     }
   }
@@ -660,7 +740,7 @@ export function analyzeHand14(counts14, options = {}) {
     // 受け入れ・役が同条件なら「危険度の高い内側の牌を先切りして端寄りの安全牌を手元に残す（危険牌の先切り）」を優先する
     const isSafeKeepTaatsuDrop =
       currentBlocks.blockStatus === 'over' &&
-      c.shanten <= 1 &&
+      c.shanten === 1 &&
       c.blocksAfter.blockStatus === 'ideal' &&
       c.blocksAfter.badTaatsuCount === 0 &&
       !c.isDoraDiscard &&

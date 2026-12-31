@@ -628,7 +628,7 @@ export class Match4Engine {
       const ponOpt = this.getPonOption(0, tile, seat);
       const chiOpts = seat === 3 ? this.getChiOptions(0, tile) : [];
       if (ponOpt || chiOpts.length > 0) {
-        const bestEval = this.evaluateBestCallOption(0, ponOpt, chiOpts);
+        const bestEval = this.evaluateBestCallOption(0, ponOpt, chiOpts, tile);
         this.pendingClaim = {
           discarder: seat,
           tile,
@@ -847,11 +847,19 @@ export class Match4Engine {
   /**
    * ポン・複数チーの全候補を厳密評価し、最善の仕掛け候補（CALL優先・複数チー時は具体的な組み合わせ名付き）を返す
    */
-  evaluateBestCallOption(seat, ponOpt, chiOpts) {
+  evaluateBestCallOption(seat, ponOpt, chiOpts, calledTile = null) {
     const p = this.players[seat];
     const closedCounts = tilesToCounts(p.hand);
+    let redFiveCount = p.hand.filter((t) => t.isRed).length;
+    for (const m of p.openMelds) {
+      for (const t of m.tiles) {
+        if (t.isRed) redFiveCount++;
+      }
+    }
     const evalOpts = {
       doraId: this.doraId,
+      redFiveCount,
+      calledTileIsRed: Boolean(calledTile?.isRed),
       seatWind: p.seatWind,
       roundWind: this.roundWind,
       turn: this.turnNumber,
@@ -909,7 +917,7 @@ export class Match4Engine {
       if (p.isRiichi || p.openMelds.length >= 3) continue;
       const ponOpt = this.getPonOption(s, tile, discarderSeat);
       if (ponOpt) {
-        const bestEval = this.evaluateBestCallOption(s, ponOpt, []);
+        const bestEval = this.evaluateBestCallOption(s, ponOpt, [], tile);
         if (bestEval.advice.recommend === 'CALL') {
           this.executeCall(s, bestEval.option, tile, discarderSeat);
           return true;
@@ -923,7 +931,7 @@ export class Match4Engine {
       if (!p.isRiichi && p.openMelds.length < 3 && p.style !== 'defensive') {
         const chiOpts = this.getChiOptions(nextSeat, tile);
         if (chiOpts.length > 0) {
-          const bestEval = this.evaluateBestCallOption(nextSeat, null, chiOpts);
+          const bestEval = this.evaluateBestCallOption(nextSeat, null, chiOpts, tile);
           if (bestEval.advice.recommend === 'CALL') {
             this.executeCall(nextSeat, bestEval.option, tile, discarderSeat);
             return true;
