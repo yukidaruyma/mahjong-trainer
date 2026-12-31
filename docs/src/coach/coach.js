@@ -1006,44 +1006,56 @@ const MAHJONG_GLOSSARY = [
  */
 function answerGlossaryQuestion(question, context = {}) {
   const q = (question || '').trim();
-  // 現在局面の解析を求める質問（「5ブロックで見ると？」「有効牌（嬉しいツモ）を教えて」等）は用語辞典に吸わせない
+  // 現在局面の解析を求める質問（「5ブロックで見ると？」「有効牌を教えて」「あと何枚でテンパイ？」等）は用語辞典に吸わせない
   if (
-    /(で見ると|どうなる|今の|この手|分解|構成|すべき|切|有効牌|受け入れ|嬉しいツモ|候補|比較|おすすめ|一番安全)/.test(q) &&
-    !/(とは|ってなに|って何|の意味)/.test(q)
+    /(で見ると|どうなる|今の|この手|分解|構成|切|有効牌|受け入れ|嬉しいツモ|候補|比較|おすすめ|一番安全|一番危険|あと何|何枚で|何手で|自風|場風|現物はある|フリテン？|アガれる)/.test(q) &&
+    !/(とは|ってなに|って何|の意味|1枚目|一枚目|2枚目|二枚目|先切り|ターツ落とし)/.test(q)
   ) {
     return null;
   }
-  const isDefinitionQuery = /(とは|って|意味|なに|何\??$|何ですか|教えて|解説|わからな|分からな|知らない)/.test(q);
+  if (/(すべき)/.test(q) && !/(1枚目|一枚目|2枚目|二枚目|とは|ってなに|って何|の意味)/.test(q)) {
+    return null;
+  }
+  const isDefinitionQuery = /(とは|って|意味|なに|何\??$|何ですか|教えて|解説|わからな|分からな|知らない|1枚目|一枚目|2枚目|二枚目)/.test(q);
   const isShortTermOnly = q.length <= 10;
 
   if (!isDefinitionQuery && !isShortTermOnly) return null;
 
+  // 最長一致（longest-key match）で部分一致衝突（「形式テンパイ」vs「テンパイ」、「モロ引っ掛け」vs「筋」等）を完全に防止
+  let bestEntry = null;
+  let bestKeyLen = 0;
   for (const entry of MAHJONG_GLOSSARY) {
-    if (entry.keys.some((k) => q.includes(k))) {
-      let extra = '';
-      // 4人対局中で安全度ラベルに連動できる用語（筋・壁・現物など）なら今の手牌の具体例を添える！
-      const m4 = context.match4;
-      if (entry.matchSafetyLabel && m4 && m4.safetyMap && m4.threats && m4.threats.length > 0) {
-        const matched = [...m4.safetyMap.entries()]
-          .filter(([, info]) => info.label && info.label.includes(entry.matchSafetyLabel))
-          .map(([id, info]) => `${tileToShortLabel(id)}（${info.label}）`);
-        if (matched.length > 0) {
-          extra = `\n\n**今のあなたの手牌での該当牌**：${matched.join('、')}`;
-        }
+    for (const k of entry.keys) {
+      if (q.includes(k) && k.length > bestKeyLen) {
+        bestEntry = entry;
+        bestKeyLen = k.length;
       }
-      if (entry.title.startsWith('ドラ') && context.doraIndicator !== undefined) {
-        const indLbl = tileToShortLabel(context.doraIndicator);
-        const doraLbl = tileToShortLabel(getDoraFromIndicator(context.doraIndicator));
-        extra += `\n\n**現在の局のドラ**：ドラ表示牌が **${indLbl}** のため、ドラは **${doraLbl}** です。`;
-      }
-      if (entry.title.startsWith('フリテン') && m4) {
-        const furiNow = Boolean(m4.isFuriten || m4.willBeFuriten);
-        extra += `\n\n**現在のあなたの状態**：${
-          furiNow ? '**フリテン状態（ロン不可・ツモ和了のみ）** です。' : '現在はフリテンではありません。'
-        }`;
-      }
-      return `**【用語解説】${entry.title}**\n\n${entry.body}${extra}`;
     }
+  }
+  if (bestEntry) {
+    const entry = bestEntry;
+    let extra = '';
+    const m4 = context.match4;
+    if (entry.matchSafetyLabel && m4 && m4.safetyMap && m4.threats && m4.threats.length > 0) {
+      const matched = [...m4.safetyMap.entries()]
+        .filter(([, info]) => info.label && info.label.includes(entry.matchSafetyLabel))
+        .map(([id, info]) => `${tileToShortLabel(id)}（${info.label}）`);
+      if (matched.length > 0) {
+        extra = `\n\n**今のあなたの手牌での該当牌**：${matched.join('、')}`;
+      }
+    }
+    if (entry.title.startsWith('ドラ') && context.doraIndicator !== undefined) {
+      const indLbl = tileToShortLabel(context.doraIndicator);
+      const doraLbl = tileToShortLabel(getDoraFromIndicator(context.doraIndicator));
+      extra += `\n\n**現在の局のドラ**：ドラ表示牌が **${indLbl}** のため、ドラは **${doraLbl}** です。`;
+    }
+    if (entry.title.startsWith('フリテン') && m4) {
+      const furiNow = Boolean(m4.isFuriten || m4.willBeFuriten);
+      extra += `\n\n**現在のあなたの状態**：${
+        furiNow ? '**フリテン状態（ロン不可・ツモ和了のみ）** です。' : '現在はフリテンではありません。'
+      }`;
+    }
+    return `**【用語解説】${entry.title}**\n\n${entry.body}${extra}`;
   }
   return null;
 }
@@ -1700,13 +1712,41 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     ].join('\n');
   }
 
-  // 5. 押し引き・守備・安全牌
-  if (/(押|引|オリ|おり|降|守|安全|危)/.test(q)) {
+  // 5. 押し引き・守備・安全牌・危険牌（「一番危険な牌」「絶対切っちゃダメな牌」「現物はある？」も対応）
+  if (/(押|引|オリ|おり|降|守|安全|危|現物|切っちゃダメ|切ってはダメ|NG牌)/.test(q)) {
     if (analysis.isAgari && (!m4 || m4.canTsumo)) {
       return 'すでに **ツモアガリ形が完成** しているため、オリたり危険牌を切ったりする必要はありません！「**ツモ和了**」ボタンからアガリを宣言しましょう！';
     }
     if (isRiichiLocked) {
       return 'すでに **リーチ宣言済み（全ツッパ）** のため、手牌を変えることはできず **ツモ切りのみ** となります。アガリ牌のツモ・出アガリを待ちましょう。';
+    }
+    // 「一番危険な牌は？」「絶対切っちゃダメな牌は？」
+    if (/(一番危|最も危|危ない牌|危険な牌|切っちゃダメ|切ってはダメ|NG牌)/.test(q)) {
+      if (m4 && m4.threats?.length > 0 && m4.safetyMap) {
+        const riskyLines = [...m4.safetyMap.entries()]
+          .map(([id, info]) => ({ id, ...info }))
+          .sort((a, b) => a.score - b.score)
+          .slice(0, 4)
+          .map((s, i) => `${i + 1}. **${tileToShortLabel(s.id)}**［${s.label} / 安全度${s.score}点］— ${s.reason}`);
+        return `**【手牌の中で最も危険な牌（放銃リスク高）】**\n\n${riskyLines.join('\n')}\n\n相手が攻めているときは、これらの危険牌を安易に切らず安全度の高い牌から検討しましょう。`;
+      }
+      const worstCands = [...analysis.candidates]
+        .filter((c) => c.isShantenBack || c.isDoraDiscard)
+        .slice(-4)
+        .reverse();
+      const list = (worstCands.length > 0 ? worstCands : analysis.candidates.slice(-3).reverse())
+        .map((c) => `・**${tileToShortLabel(c.discard)}切り**（${c.gradeLabel}${c.isDoraDiscard ? '・ドラ切り損' : ''}・有効牌${c.ukeireCount}枚）`)
+        .join('\n');
+      return `**【牌効率・打点面で絶対に切りたくない危険（損）な牌】**\n\n${list}\n\nこれらを切るとシャンテン戻しやドラ損失になるため避けましょう（おすすめは **${bestLabel}切り** です）。`;
+    }
+    // 「現物はある？」
+    if (/現物/.test(q) && m4 && m4.threats?.length > 0 && m4.safetyMap) {
+      const genbutsu = [...m4.safetyMap.entries()]
+        .filter(([, info]) => info.label === '現物')
+        .map(([id]) => `**${tileToShortLabel(id)}**`);
+      return genbutsu.length > 0
+        ? `はい、今の手牌にある現物（安全度100%）は ${genbutsu.join('・')} です！ベタオリ時は最優先で切れます。`
+        : `今の手牌には相手の完全現物（安全度100%）がありません。次善策として字牌・壁（ノーチャンス）・筋の1・9など安全度の高い牌から選びましょう（最安全候補：**${tileToShortLabel(m4.pushFold?.recommendedDiscard ?? best.discard)}**）。`;
     }
     if (!m4) {
       return '押し引きや安全牌の判定は「4人対局」タブで対戦しているときにリアルタイム解析できます。一人麻雀では純粋なスピードと牌効率を鍛えるのが目的です。';
@@ -1756,8 +1796,21 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     return describeBlocks(analysis.currentBlocks, analysis);
   }
 
-  // 7.5 「今何シャンテン？」「テンパイしてる？」の直接質問
-  if (/(何シャンテン|なんしゃんてん|シャンテン数|テンパイしてる|聴牌してる)/.test(q)) {
+  // 7.5 「今何シャンテン？」「あと何枚でテンパイ？」「自風・場風は何？」「これってフリテン？」の直接質問
+  if (/(自風|場風|何家|なに家)/.test(q)) {
+    const sw = context.seatWind ?? m4?.seatWind ?? 27;
+    const rw = context.roundWind ?? m4?.roundWind ?? 27;
+    const yakuIds = [...new Set([rw, sw, 31, 32, 33])].map((id) => tileToShortLabel(id)).join('・');
+    const otaIds = [27, 28, 29, 30].filter((w) => w !== sw && w !== rw).map((id) => tileToShortLabel(id)).join('・');
+    return `現在は **${tileToShortLabel(rw)}場・${tileToShortLabel(sw)}家（${sw === 27 ? '親' : '子'}）** です。\n・**役牌**：${yakuIds}\n・**オタ風**：${otaIds}`;
+  }
+  if (/フリテン/.test(q) && m4) {
+    const furi = Boolean(m4.isFuriten || m4.willBeFuriten);
+    return furi
+      ? 'はい、現在（または推奨打牌後）は **フリテン状態** です。他家からはロン和了できないため、ツモ和了または待ち変えを狙いましょう。'
+      : 'いいえ、現在は **フリテンではありません**（他家からのロン和了も可能です）。';
+  }
+  if (/(何シャンテン|なんしゃんてん|シャンテン数|テンパイしてる|聴牌してる|あと何枚|あと何手)/.test(q)) {
     const curSh = SHANTEN_LABEL(analysis.currentShanten);
     return `現在の手牌は **${curSh}** です。${
       isRiichiLocked

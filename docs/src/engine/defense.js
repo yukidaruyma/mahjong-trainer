@@ -25,6 +25,47 @@ import { evaluateWinningHand } from './scoring.js';
  * @param {object} opts { doraId, roundWind }
  * @returns {{ score: number, tier: 'safe'|'high'|'mid'|'warn'|'danger', label: string, reason: string }}
  */
+/**
+ * 非リーチ2副露以上の相手が明確な染め手（混一色・清一色）気配か判定（該当スート 0..2、なければ -1）
+ */
+function detectOpponentHonitsuSuit(opponent) {
+  if (!opponent || opponent.isRiichi) return -1;
+  const melds = opponent.openMelds || [];
+  if (melds.length < 2) return -1;
+  const discards = opponent.discards || [];
+
+  for (let s = 0; s < 3; s++) {
+    let hasTargetSuitMeld = false;
+    let allMeldsFit = true;
+    for (const m of melds) {
+      for (const t of m.tiles || []) {
+        const id = typeof t === 'number' ? t : t.id;
+        if (isHonor(id)) continue;
+        if (getSuit(id) === s) hasTargetSuitMeld = true;
+        else {
+          allMeldsFit = false;
+          break;
+        }
+      }
+      if (!allMeldsFit) break;
+    }
+    if (!allMeldsFit || !hasTargetSuitMeld) continue;
+
+    let sameSuitDiscards = 0;
+    let otherNumDiscards = 0;
+    for (const d of discards) {
+      const id = typeof d === 'number' ? d : d.tile?.id ?? d.id;
+      if (id === undefined || isHonor(id)) continue;
+      if (getSuit(id) === s) sameSuitDiscards++;
+      else otherNumDiscards++;
+    }
+    if (sameSuitDiscards === 0 && otherNumDiscards >= 3) {
+      return s;
+    }
+  }
+  return -1;
+}
+
 export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts = {}) {
   const { doraId = -1, roundWind = 27 } = opts;
 
@@ -39,6 +80,7 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
   }
 
   const vis = visibleCounts[tileId] || 0;
+  const honitsuSuit = detectOpponentHonitsuSuit(opponent);
 
   // 2. 字牌（現代麻雀の統計放銃率＋ドラペナルティ対応）
   if (isHonor(tileId)) {
@@ -69,6 +111,11 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
       hScore = 40;
       hLabel = '生役牌';
       hReason = '1枚も見えていない役牌（シャンポン・単騎で放銃すると高打点リスクあり）';
+    }
+
+    if (honitsuSuit >= 0 && vis <= 2) {
+      hScore = Math.max(10, hScore - 8);
+      hReason += '（相手の混一色気配に警戒）';
     }
 
     if (tileId === doraId) {
@@ -255,6 +302,19 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
       score = 16;
       label = '超危険';
       reason = '無筋の中張牌（4・5・6）は最も両面待ちに当たりやすい超危険牌！';
+    }
+  }
+
+  // 相手の染め手（混一色・清一色2副露）気配による色別安全度補正
+  if (honitsuSuit >= 0) {
+    if (getSuit(tileId) === honitsuSuit) {
+      score = Math.max(6, score - 12);
+      if (score < 40) label = '染め危';
+      reason += '（相手の染め手色のため警戒）';
+    } else if (score < 78) {
+      score = Math.min(78, Math.max(score + 26, 68));
+      if (!isNoChance && !isFullSuji) label = '染め外';
+      reason += '（相手は他スートの染め手気配のため通りやすい）';
     }
   }
 

@@ -791,6 +791,33 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
     turn: 6,
   });
   assert.ok(ctxChosenWorst.includes('【ユーザーが選んだ打牌】'), '5位以下の選択牌でもGemini差分セクションに含まれるべき');
+
+  // 55. 相手の染め手2副露気配（萬子2副露＋河に萬子0枚）では非染め色(4p)が染め色(5m/1m)より安全評価されること
+  const oppHonitsuDef = {
+    name: '下家',
+    isRiichi: false,
+    isDealer: false,
+    seatWind: 28,
+    openMelds: [
+      { type: 'chi', tiles: [{ id: 0 }, { id: 1 }, { id: 2 }] },
+      { type: 'pon', tiles: [{ id: 7 }, { id: 7 }, { id: 7 }] },
+    ],
+    discards: [{ tile: { id: 10 } }, { tile: { id: 13 } }, { tile: { id: 19 } }, { tile: { id: 23 } }],
+    genbutsuSet: new Set([10, 13, 19, 23]),
+  };
+  const sHonitsu5m = evaluateTileSafetyAgainst(4, oppHonitsuDef, emptyCounts());
+  const sHonitsu4p = evaluateTileSafetyAgainst(12, oppHonitsuDef, emptyCounts());
+  assert.ok(sHonitsu4p.score > sHonitsu5m.score && sHonitsu4p.label === '染め外', `染め手外の色は高く評価すべき: 4p=${JSON.stringify(sHonitsu4p)}, 5m=${JSON.stringify(sHonitsu5m)}`);
+
+  // 56. 用語辞典の最長一致（「形式テンパイとは？」が「テンパイ」に吸われない）＆実戦質問（「絶対切っちゃダメな牌は？」「自風は何？」「あと何枚でテンパイ？」）
+  const ansKeiten = answerLocalQuestion('形式テンパイとは？', penchanAna, null, { handTiles: penchanHand.tiles });
+  assert.ok(ansKeiten.includes('形式テンパイ'), `最長一致で形式テンパイ解説が返るべき: ${ansKeiten}`);
+  const ansNgTile = answerLocalQuestion('絶対切っちゃダメな牌は？', penchanAna, null, { handTiles: penchanHand.tiles });
+  assert.ok(ansNgTile.includes('危険') || ansNgTile.includes('損'), `危険牌質問に回答すべき: ${ansNgTile}`);
+  const ansWindQ = answerLocalQuestion('自風は何？', penchanAna, null, { handTiles: penchanHand.tiles, seatWind: 28, roundWind: 27 });
+  assert.ok(ansWindQ.includes('南家') && ansWindQ.includes('東場'), `自風・場風質問に正確に回答すべき: ${ansWindQ}`);
+  const ansLeftSh = answerLocalQuestion('あと何枚でテンパイ？', penchanAna, null, { handTiles: penchanHand.tiles });
+  assert.ok(ansLeftSh.includes('1向聴') || ansLeftSh.includes('イーシャンテン'), `あと何枚でテンパイ質問にシャンテン数を返すべき: ${ansLeftSh}`);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {
