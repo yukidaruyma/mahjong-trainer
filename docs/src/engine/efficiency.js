@@ -528,11 +528,20 @@ export function analyzeHand14(counts14, options = {}) {
   const hasLegalOutsideForbidden =
     forbiddenSet.size > 0 && counts14.some((c, id) => c > 0 && !forbiddenSet.has(id));
 
-  // 全見え枚数（自分の手牌14枚 + 外部見え枚数）
+  // 全見え枚数（自分の手牌14枚 + 外部見え枚数。externalVisible未指定時は副露牌も自動合算）
   // ※どの牌を切ってもその牌は河に行くので「山に残っている枚数」の基準は変わらない
   const totalVisible = emptyCounts();
+  const autoOpenCounts = emptyCounts();
+  if (!options.externalVisible && openMelds.length > 0) {
+    for (const m of openMelds) {
+      for (const t of m.tiles || []) {
+        const id = typeof t === 'number' ? t : t.id;
+        if (id >= 0 && id < 34) autoOpenCounts[id]++;
+      }
+    }
+  }
   for (let i = 0; i < 34; i++) {
-    totalVisible[i] = Math.min(4, counts14[i] + (externalVisible[i] || 0));
+    totalVisible[i] = Math.min(4, counts14[i] + (externalVisible[i] || 0) + autoOpenCounts[i]);
   }
 
   const currentShantenInfo = calculateShanten(counts14, actualFixedMelds);
@@ -596,7 +605,9 @@ export function analyzeHand14(counts14, options = {}) {
       : { goodWaitRate: null, avgNextUkeire: null, waitQuality: null };
 
     const discardedStrength = getIsolatedTileStrength(d, doraIds, seatWind, roundWind);
-    const isDoraDiscard = doraIds.includes(d) || lostRedFive > 0;
+    const lostNormalDora = doraIds.includes(d) ? 1 : 0;
+    const doraLossCount = lostNormalDora + lostRedFive;
+    const isDoraDiscard = doraLossCount > 0;
 
     counts14[d]++;
 
@@ -615,6 +626,7 @@ export function analyzeHand14(counts14, options = {}) {
       doraCountAfter: yaku.doraCount,
       yakuBonus: yaku.bonusScore,
       isDoraDiscard,
+      doraLossCount,
       isOpenNoYaku,
       discardedStrength,
     });
@@ -632,7 +644,7 @@ export function analyzeHand14(counts14, options = {}) {
     const ukeireScore = c.ukeireCount * 10;
     const goodWaitScore = c.goodWaitRate !== null ? c.goodWaitRate * 18 : 0;
     const lookaheadScore = c.avgNextUkeire !== null ? c.avgNextUkeire * 0.45 : 0;
-    const doraPenalty = c.isDoraDiscard ? -14 : 0;
+    const doraPenalty = -14 * (c.doraLossCount || 0);
     const openNoYakuPenalty = c.isOpenNoYaku ? -350 : 0;
     const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
     // 同じ受け入れ枚数なら弱い牌（孤立牌スコアが低い牌）を切る方が得

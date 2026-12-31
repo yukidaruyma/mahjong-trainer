@@ -7,6 +7,7 @@ import {
   parseHandString,
 } from '../src/engine/tiles.js';
 import { analyzeHand14, evaluateYakuPotential } from '../src/engine/efficiency.js';
+import { evaluateWinningHand } from '../src/engine/scoring.js';
 import {
   evaluateCallDecision,
   evaluateHandSafety,
@@ -490,6 +491,53 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   assert.ok(answerLocalQuestion('三暗刻とは？', normalAna, null, { handTiles: normalHand.tiles }).includes('三暗刻（サンアンコウ'));
   assert.ok(answerLocalQuestion('四暗刻とは？', normalAna, null, { handTiles: normalHand.tiles }).includes('四暗刻（スーアンコウ'));
   assert.ok(answerLocalQuestion('今何シャンテン？', normalAna, null, { handTiles: normalHand.tiles }).includes('シャンテン'));
+
+  // 32. 1巡目（未打牌・lastDiscard=null）で「1つ前に切った牌を評価して」を押してもエラーにならず案内すること
+  const ansTurn1Prev = answerLocalQuestion('1つ前に切った牌を評価して', normalAna, null, {
+    handTiles: normalHand.tiles,
+    lastDiscard: null,
+  });
+  assert.ok(ansTurn1Prev.includes('まだこの局で打牌していない'), `未打牌時の直前評価案内が必要: ${ansTurn1Prev}`);
+  assert.equal(ansTurn1Prev.includes('うまく答えられませんでした'), false);
+
+  // 33. 通常5と赤5の比較質問（「5萬と赤5萬の違いは？」）
+  const ansRedVsNorm = answerLocalQuestion('5萬と赤5萬の違いは？', normalAna, null, { handTiles: normalHand.tiles });
+  assert.ok(ansRedVsNorm.includes('赤ドラ') && ansRedVsNorm.includes('通常5萬'));
+
+  // 34. ツモ和了可能中・リーチ中に特定の牌を聞かれても、不要な打牌比較ではなくツモ和了／ツモ切りを案内すること
+  const agariHand = parseHandString('123m456p789s234m55p');
+  const agariAna = analyzeHand14(agariHand.counts);
+  const ansAgariTile = answerLocalQuestion('5筒はどう？', agariAna, null, { handTiles: agariHand.tiles });
+  assert.ok(ansAgariTile.includes('ツモアガリ'), `ツモ和了完成中に牌質問されたらツモ和了を案内すべき: ${ansAgariTile}`);
+
+  const ansRiichiTile = answerLocalQuestion('2萬はどう？', riichiAna, null, riichiCtx);
+  assert.ok(ansRiichiTile.includes('リーチ宣言済み') && ansRiichiTile.includes('切ることはできません'), `リーチ中にロック牌を聞かれたら切れないと答えるべき: ${ansRiichiTile}`);
+
+  // 35. 「〇〇を切ったら何待ち？／有効牌は？」で具体的な有効牌リストを返すこと
+  const ansWaitOfTile = answerLocalQuestion('發を切ったら有効牌は？', normalAna, null, { handTiles: normalHand.tiles });
+  assert.ok(ansWaitOfTile.includes('發切り後の有効牌') && ansWaitOfTile.includes('枚'));
+
+  // 36. 鳴くと「100%役なしテンパイ」になる仕掛けは必ずSKIP推奨になり、混一色進行はCALL推奨になること
+  // 123mチー済み + 55m 458p 23789s (10枚・1シャンテン): 上家から4s(21)をチーして8pを切ると 3p/6p待ちの100%役なしテンパイ
+  const openNoYakuClosed = parseHandString('55m458p23789s').counts;
+  const open123m = [{ type: 'chi', tiles: [{ id: 0 }, { id: 1 }, { id: 2 }] }];
+  const chi4s = { type: 'chi', targetTileId: 21, consumeIds: [19, 20], meldTiles: [19, 20, 21] };
+  const advNoYakuCall = evaluateCallDecision(openNoYakuClosed, open123m, chi4s, { seatWind: 28, roundWind: 27 });
+  assert.equal(advNoYakuCall.recommend, 'SKIP', '鳴くと役なしテンパイになるチーは必ずSKIP推奨');
+  assert.ok(advNoYakuCall.label.includes('役なし'), `ラベルに役なしが含まれるべき: ${advNoYakuCall.label}`);
+
+  // 西ポン(オタ風)済み＋萬子混一色1シャンテンへ進むチー → 混一色認識でCALL推奨
+  const honitsuClosed = parseHandString('1234578m556z').counts;
+  const ponWest = [{ type: 'pon', tiles: [{ id: 29 }, { id: 29 }, { id: 29 }] }];
+  const chi6m = { type: 'chi', targetTileId: 5, consumeIds: [3, 4], meldTiles: [3, 4, 5] };
+  const advHonitsuCall = evaluateCallDecision(honitsuClosed, ponWest, chi6m, { seatWind: 28, roundWind: 27 });
+  assert.equal(advHonitsuCall.recommend, 'CALL', '混一色進行のチーはCALL推奨であるべき');
+
+  // 37. 九蓮宝燈（役満）の正確な判定
+  const chuuren = parseHandString('1112345678999m5m').counts;
+  const evChuuren = evaluateWinningHand(chuuren, { winTile: 4, isTsumo: true, isMenzen: true });
+  assert.equal(evChuuren.isYakuman, true);
+  assert.ok(evChuuren.yaku.some((y) => y.name === '九蓮宝燈'));
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

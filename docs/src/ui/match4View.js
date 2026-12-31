@@ -63,7 +63,7 @@ export class Match4View {
       this.cpuTimer = setTimeout(() => {
         this.game.stepCpu();
         this.render();
-        if (this.game.phase === 'player_turn' || this.game.phase === 'call_prompt') {
+        if (this.game.phase === 'player_turn' || this.game.phase === 'call_prompt' || this.game.phase === 'round_over' || this.game.phase === 'match_over') {
           this.pushCoachContext(false);
         } else if (this.game.phase === 'cpu_thinking') {
           this.scheduleCpuIfNeeded();
@@ -105,7 +105,16 @@ export class Match4View {
     const g = this.game;
     const p = g.players[0];
     const threats = g.getThreatsFor(0);
-    const threatTag = threats.some((t) => t.isRiichi) ? '相手リーチ中' : threats.length > 0 ? '相手仕掛け中' : '通常進行';
+    const threatTag =
+      g.phase === 'round_over'
+        ? '局終了・振り返り'
+        : g.phase === 'match_over'
+        ? '東風戦終了'
+        : threats.some((t) => t.isRiichi)
+        ? '相手リーチ中'
+        : threats.length > 0
+        ? '相手仕掛け中'
+        : '通常進行';
 
     this.onCoachContextUpdate({
       source: 'match4',
@@ -596,7 +605,9 @@ export class Match4View {
               g.phase === 'cpu_thinking'
                 ? `${g.players[g.currentSeat].name} が思考中...`
                 : isMyTurn
-                ? this.confirmTapMode && this.selectedIndex !== null && p.hand[this.selectedIndex]
+                ? p.isRiichi
+                  ? 'リーチ中：ツモ切り（一番右の牌）のみ切れます'
+                  : this.confirmTapMode && this.selectedIndex !== null && p.hand[this.selectedIndex]
                   ? `「${tileToShortLabel(p.hand[this.selectedIndex].id, p.hand[this.selectedIndex].isRed)}」を選択中 — もう1回タップで打牌`
                   : hasThreat && this.guideMode
                   ? '相手警戒中：牌の上のバッジは「安全度」を表示しています'

@@ -14,6 +14,7 @@ import {
   tileToShortLabel,
 } from './tiles.js';
 import { calculateShanten } from './shanten.js';
+import { evaluateWinningHand } from './scoring.js';
 
 /**
  * 特定の相手（主にリーチ者・仕掛け者）に対する牌1枚の安全度を厳密評価
@@ -562,6 +563,28 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
   const allTanyaoPossible =
     meldsAllSimple && (minShAfter === 0 ? closedYaochuAfter <= 1 : closedYaochuAfter <= 2);
 
+  // 混一色・清一色可能性（副露＋鳴き面子がすべて同一数牌スート＋字牌で、残りの門前手牌も別スートが1枚以下）
+  let isHonitsuPossible = false;
+  for (let s = 0; s < 3; s++) {
+    const meldsFit =
+      callOption.meldTiles.every((t) => isHonor(t) || getSuit(t) === s) &&
+      openMelds.every((m) =>
+        m.tiles.every((t) => {
+          const id = typeof t === 'number' ? t : t.id;
+          return isHonor(id) || getSuit(id) === s;
+        })
+      );
+    if (!meldsFit) continue;
+    let offSuitClosed = 0;
+    for (let i = 0; i < 27; i++) {
+      if (afterCounts[i] > 0 && getSuit(i) !== s) offSuitClosed += afterCounts[i];
+    }
+    if (offSuitClosed <= (minShAfter === 0 ? 1 : 2)) {
+      isHonitsuPossible = true;
+      break;
+    }
+  }
+
   // ドラ枚数
   let doraTotal = 0;
   if (doraId >= 0) {
@@ -639,19 +662,68 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     };
   }
 
-  // 3. 鳴いて即テンパイ（1シャンテン以上から0シャンテンへ進む場合のみ）
-  if (currentSh > 0 && minShAfter === 0 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible)) {
+  // 3. 鳴いて即テンパイ（1シャンテン以上から0シャンテンへ進む場合：実際にアガリ役が成立するかを厳密検証！）
+  if (currentSh > 0 && minShAfter === 0) {
+    const nextOpenMelds = [
+      ...openMelds.map((m) => ({
+        type: m.type === 'pon' || m.type === 'koutsu' ? 'koutsu' : 'shuntsu',
+        tiles: m.tiles.map((t) => (typeof t === 'number' ? t : t.id)),
+      })),
+      {
+        type: callOption.type === 'pon' ? 'koutsu' : 'shuntsu',
+        tiles: callOption.meldTiles.slice(),
+      },
+    ];
+    let tenpaiHasAnyYaku = false;
+    let tenpaiHasFullYaku = false;
+    for (let d = 0; d < 34 && !tenpaiHasFullYaku; d++) {
+      if (afterCounts[d] === 0) continue;
+      afterCounts[d]--;
+      if (calculateShanten(afterCounts, nextOpenMelds.length).shanten === 0) {
+        let waitCnt = 0;
+        let validCnt = 0;
+        for (let w = 0; w < 34; w++) {
+          if (afterCounts[w] >= 4) continue;
+          afterCounts[w]++;
+          if (calculateShanten(afterCounts, nextOpenMelds.length).shanten === -1) {
+            waitCnt++;
+            const ev = evaluateWinningHand(afterCounts, {
+              openMelds: nextOpenMelds,
+              winTile: w,
+              isTsumo: false,
+              isMenzen: false,
+              isRiichi: false,
+              seatWind,
+              roundWind,
+            });
+            if (ev.isValid) validCnt++;
+          }
+          afterCounts[w]--;
+        }
+        if (validCnt > 0) tenpaiHasAnyYaku = true;
+        if (waitCnt > 0 && validCnt === waitCnt) tenpaiHasFullYaku = true;
+      }
+      afterCounts[d]++;
+    }
+
+    if (!tenpaiHasAnyYaku) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（鳴くと役なしテンパイ）',
+        reason: '鳴くと形はテンパイになりますが、アガリ役が付かず和了できません。スルーして役が付く形を目指しましょう。',
+      };
+    }
+    if (tenpaiHasFullYaku || alreadyOpen || isYakuhaiPon) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（即テンパイ）`,
+        reason: '鳴けば役ありの即テンパイになります。スピード優先で仕掛けてアガリを取りに行きましょう。',
+      };
+    }
     return {
-      recommend: 'CALL',
-      label: `${callName}推奨（即テンパイ）`,
-      reason: '鳴けば即テンパイになります。役が成立するならスピード優先で仕掛けてアガリを取りに行きましょう。',
-    };
-  }
-  if (currentSh > 0 && minShAfter === 0 && alreadyOpen) {
-    return {
-      recommend: 'CALL',
-      label: `${callName}検討（即テンパイ・役確認）`,
-      reason: '鳴けば即テンパイですが、副露済みのためアガリ役（役牌・タンヤオ・混一色・対々和など）が成立するか確認したうえで仕掛けましょう。',
+      recommend: 'SKIP',
+      label: 'スルー推奨（片アガリ・門前重視）',
+      reason: '鳴いてテンパイしても一部の待ちでしか役が付かない（片アガリ）ため、門前を崩すよりリーチや役牌ポンを待つ方が期待値が高いです。',
     };
   }
 
@@ -664,12 +736,14 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
         reason: '鳴いてもシャンテン数が進まないため、手牌を短くして守備力を下げるメリットがありません。スルーが基本です。',
       };
     }
-    if (hasConfirmedYakuhai || allTanyaoPossible) {
+    if (hasConfirmedYakuhai || allTanyaoPossible || isHonitsuPossible) {
       return {
         recommend: 'CALL',
         label: `${callName}推奨（仕掛け進行・${minShAfter}シャンテンへ）`,
         reason: hasConfirmedYakuhai
           ? `すでに役牌が確定して副露しているため、門前には戻れません。ここで${callName}して${minShAfter}シャンテンへ進め、先制アガリを狙うのがセオリーです。`
+          : isHonitsuPossible
+          ? `すでに副露して混一色（ホンイツ）方向で仕掛けているため、ここで${callName}して${minShAfter}シャンテンへ進めるのが有力です。`
           : `すでに副露して仕掛けているため、ここで${callName}してスピードを上げ、${minShAfter}シャンテンへ進めるのが有力です。`,
       };
     }

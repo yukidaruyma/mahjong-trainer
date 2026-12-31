@@ -142,6 +142,7 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
         ? `**${tLabel}切りは最善手タイ（◎）の好打牌**ですよ！（${rLabel}切りとほぼ互角の最有力候補です）`
         : `いえ、**${tLabel}切りはダメどころか最善手（1位）**ですよ！`,
       `・${SHANTEN_LABEL(targetCand.shanten)}をキープでき、有効牌も **${targetCand.ukeireKinds}種 ${targetCand.ukeireCount}枚** と最も広いです。`,
+      `・${tLabel}切り後の有効牌：${formatUkeireSummary(targetCand.ukeireTiles, 10)}`,
       targetCand.goodWaitRate !== null
         ? `・さらに次のツモで良形テンパイになる確率も約 **${Math.round(targetCand.goodWaitRate * 100)}%** あります。`
         : '',
@@ -984,9 +985,17 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 2. 「一つ前」「1つ前」「さっきの打牌」「前の手」「直前の打牌評価」→ 直前打牌を詳細評価！
   const mentionedTiles = detectMentionedTiles(q);
-  const asksAboutPrevious =
-    lastDiscard &&
+  const asksAboutPreviousWord =
     /(一つ前|ひとつ前|1つ前|１つ前|さっき|前の|直前|切った牌|切った打牌|だめだっ|ダメだっ|悪かった|ミス|ロス|前の1打|さっきの1打)/.test(q);
+  const asksAboutPrevious = Boolean(lastDiscard) && asksAboutPreviousWord;
+
+  // まだ1打も切っていない1巡目（または何切る未解答）で「1つ前の打牌を評価」を押された場合の誠実な案内
+  if (asksAboutPreviousWord && !lastDiscard && mentionedTiles.length === 0) {
+    if (chosenDiscardId !== null && analysis) {
+      return explainAnalysis(analysis, chosenDiscardId, context);
+    }
+    return 'まだこの局で打牌していないため、1つ前の打牌データがありません。まず手牌から1枚切ってみると、その打牌の評価と最善手との比較ができるようになります。';
+  }
 
   if (asksAboutPrevious && (mentionedTiles.length === 0 || mentionedTiles.includes(lastDiscard.tileId))) {
     const prevM4 = lastDiscard.context?.match4;
@@ -1048,6 +1057,12 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 3. 質問の中に「牌の名前」が含まれている場合（最優先でその牌について会話する！）
   if (mentionedTiles.length >= 1) {
+    // 通常5と赤5の比較質問（「5萬と赤5萬の違いは？」）
+    if (mentionedTiles.length === 1 && /(赤5|赤五|0[mps])/.test(q) && /(違|どっち|比べ)/.test(q)) {
+      const lbl = tileToShortLabel(mentionedTiles[0]);
+      return `**通常${lbl}** と **赤${lbl}** は形（受け入れ枚数や待ち）はまったく同じですが、**赤${lbl}はアガリ時に＋1翻の赤ドラ** になります。\n\n同じ5を切るなら必ず **通常${lbl}から切り、赤${lbl}を手牌に残す** のが鉄則です！`;
+    }
+
     // まず現在の手牌にあるか、直前打牌（lastDiscard）の局面にあるかチェック
     let targetAnalysis = analysis;
     let targetContext = context;
@@ -1066,7 +1081,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
       lastDiscard && lastDiscard.analysis && lastDiscard.analysis.candidates.some((c) => c.discard === id);
 
     // 質問された牌が今の手牌になく（食い替え禁止・副露牌でもなく）、直前に切った局面にあるなら自動でそちらを参照！
-    if (!inCurrent(mentionedTiles[0]) && !isCurrentForbiddenOrOpen(mentionedTiles[0]) && inPrev(mentionedTiles[0])) {
+    const switchedToPrev =
+      !inCurrent(mentionedTiles[0]) && !isCurrentForbiddenOrOpen(mentionedTiles[0]) && inPrev(mentionedTiles[0]);
+    if (switchedToPrev) {
       targetAnalysis = lastDiscard.analysis;
       targetContext = lastDiscard.context || context;
       prefix = `**直前の ${lastDiscard.turn}巡目の局面**について回答します。\n\n`;
@@ -1074,6 +1091,24 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
     if (!targetAnalysis) {
       return '現在解析できる手牌がありません。手牌を開いた状態で聞いてみてください！';
+    }
+
+    // 現在局面でツモ和了完成中・またはリーチ宣言済み（ツモ切り固定）のときに牌を聞かれた場合
+    if (!switchedToPrev) {
+      if (targetAnalysis.isAgari && (!m4 || m4.canTsumo)) {
+        return 'すでに **ツモアガリ形が完成** しているため、ここから牌を切る必要はありません！「ツモ和了」ボタンからアガリを宣言しましょう。';
+      }
+      const curRiichiLocked = Boolean(context.isRiichi || m4?.riichiFlags?.[0]);
+      if (curRiichiLocked) {
+        const tid0 = mentionedTiles[0];
+        const tsumoId = context.tsumoTileId ?? m4?.tsumoTileId ?? null;
+        if (tsumoId !== null && tid0 === tsumoId) {
+          return `すでにリーチ宣言済みのため、今ツモってきた **${tileToShortLabel(tid0)}** をそのままツモ切りするしかできません（手牌は変更不可です）。`;
+        }
+        return `すでに **リーチ宣言済み** のため、手牌の **${tileToShortLabel(tid0)}** を切ることはできません。一番右のツモ牌${
+          tsumoId !== null ? `（${tileToShortLabel(tsumoId)}）` : ''
+        }をツモ切りしてアガリ牌を待ちましょう。`;
+      }
     }
 
     // 2つの牌が挙げられている場合（「西と發の違いは？」「3pと7sどっちがいい？」）
@@ -1161,6 +1196,13 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
         return `${prefix}**${tileToShortLabel(tid)}切りは、このベタオリ局面で非常に良い守備打牌です！**\n\n・安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・相手がリーチ中の今はアガリよりも放銃回避が最優先のため、牌効率よりも安全度を優先して **${tileToShortLabel(tid)}** を切るのが正解です。`;
       }
       return `${prefix}今は **${pf.stanceLabel}** の局面のため、**${tileToShortLabel(tid)}** は放銃リスクの面でおすすめできません。\n\n・**${tileToShortLabel(tid)}** の安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・最安全候補の **${recLabel}**（${recSafe ? `${recSafe.label} / ${recSafe.score}点` : '最安全'}）から切ってベタオリしましょう。`;
+    }
+
+    // 「〇〇を切ったら何待ち？／有効牌は？」と特定の牌の有効牌を聞いた場合
+    if (/(有効牌|受け入れ|何待ち|なに待ち|待ちは)/.test(q)) {
+      return `${prefix}**${tileToShortLabel(tid)}切り後の有効牌（${SHANTEN_LABEL(cand.shanten)}・${cand.ukeireKinds}種 ${cand.ukeireCount}枚）**\n\n・有効牌：${formatUkeireSummary(cand.ukeireTiles, 14)}\n・評価：**${cand.gradeLabel}**${
+        cand.goodWaitRate !== null ? ` ／ 次巡良形率約${Math.round(cand.goodWaitRate * 100)}%` : ''
+      }`;
     }
 
     return prefix + explainTileDifference(cand, targetAnalysis.bestCandidate, targetAnalysis, targetContext);

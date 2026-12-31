@@ -346,6 +346,30 @@ export function evaluateWinningHand(closedCounts, options = {}) {
       if (allTerminals) yakuman.push({ name: '清老頭', han: 13 });
       if (allGreen) yakuman.push({ name: '緑一色', han: 13 });
 
+      // 九蓮宝燈（門前・1スートのみ・1と9が3枚以上・2〜8が1枚以上）
+      if (actualMenzen) {
+        for (let s = 0; s < 3; s++) {
+          const base = s * 9;
+          let sumSuit = 0;
+          for (let n = 0; n < 9; n++) sumSuit += allCounts[base + n];
+          if (
+            sumSuit === 14 &&
+            allCounts[base] >= 3 &&
+            allCounts[base + 8] >= 3 &&
+            allCounts[base + 1] >= 1 &&
+            allCounts[base + 2] >= 1 &&
+            allCounts[base + 3] >= 1 &&
+            allCounts[base + 4] >= 1 &&
+            allCounts[base + 5] >= 1 &&
+            allCounts[base + 6] >= 1 &&
+            allCounts[base + 7] >= 1
+          ) {
+            yakuman.push({ name: '九蓮宝燈', han: 13 });
+            break;
+          }
+        }
+      }
+
       if (yakuman.length > 0) {
         const pts = calculatePoints(13 * yakuman.length, 0, isDealer, isTsumo, true, yakuman.length);
         evaluations.push({
