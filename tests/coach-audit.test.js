@@ -911,6 +911,50 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
     },
   });
   assert.ok(ansMawashiPrev.includes('好回し打ち'), `MAWASHIで推奨の現物1萬を切った直前評価は好回し打ちと称賛すべき: ${ansMawashiPrev}`);
+
+  // 63. 実戦報告局面（20m 24067p 12279s 17z・東1枚切れ・赤2内蔵）：
+  // 1位=東切り(90枚・生牌の中残し)、2位=中切り(89枚・79sカンチャン維持)、9索切り(79s破壊)より中切りが上になること！
+  const userReportHand = parseHandString('20m24067p12279s17z');
+  const extEast1Cut = emptyCounts();
+  extEast1Cut[27] = 1; // 東がすでに場に1枚切れ！
+  const userReportAna = analyzeHand14(userReportHand.counts, {
+    externalVisible: extEast1Cut,
+    redFiveIdsInHand: [4, 13],
+    seatWind: 27,
+    roundWind: 27,
+  });
+  assert.equal(userReportAna.candidates[0].discard, 27, '1枚切れの東切り(90枚・生牌の中残し)が1位であるべき');
+  assert.equal(userReportAna.candidates[1].discard, 33, '79sカンチャンを壊す9索切りより、ターツを保つ中切り(33)が2位であるべき');
+  const ansEastVsChun = answerLocalQuestion('中切りと東切りの違いは？', userReportAna, null, {
+    handTiles: userReportHand.tiles,
+    seatWind: 27,
+    roundWind: 27,
+  });
+  assert.ok(
+    ansEastVsChun.includes('東切り') && ansEastVsChun.includes('1枚切れ'),
+    `1枚切れ東 vs 生牌中の比較で1枚切れ理由を明記すべき: ${ansEastVsChun}`
+  );
+  // 直前打牌コンテキスト（この1打をAI評価）にも「1枚切れ(山残2枚)」「生牌(山残3枚)」「赤ドラ」「厳密差分」が必ず含まれること
+  const ctxPrevReport = buildSituationContextText(normalAna, null, {
+    handTiles: normalHand.tiles,
+    seatWind: 27,
+    roundWind: 27,
+    lastDiscard: {
+      turn: 3,
+      tileId: 33,
+      wasRiichiBefore: false,
+      wastedRedFive: false,
+      analysis: userReportAna,
+      context: { handTiles: userReportHand.tiles, seatWind: 27, roundWind: 27 },
+    },
+  });
+  assert.ok(
+    ctxPrevReport.includes('東:1枚切れ') &&
+      ctxPrevReport.includes('中:生牌') &&
+      ctxPrevReport.includes('赤5萬') &&
+      ctxPrevReport.includes('当時の最善手 vs 他候補・選択牌の厳密差分'),
+    `直前打牌AI評価コンテキストに1枚切れ・生牌・赤ドラ・厳密差分がすべて含まれるべき`
+  );
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

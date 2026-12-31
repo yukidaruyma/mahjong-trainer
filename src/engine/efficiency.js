@@ -721,7 +721,15 @@ export function analyzeHand14(counts14, options = {}) {
       lookahead.goodWaitRate = (validWaitKinds >= 2 && validWaitCount >= 5) || validWaitCount >= 6 ? 1 : 0;
     }
 
-    const discardedStrength = getIsolatedTileStrength(d, doraIds, seatWind, roundWind);
+    const discardRemaining = Math.max(0, 4 - (totalVisible[d] || 0));
+    let discardedStrength = getIsolatedTileStrength(d, doraIds, seatWind, roundWind);
+    // 1枚切れ・2枚切れの字牌/役牌は重なり＆ポン成就率が大きく下がるため価値を減衰させる
+    // （特に2枚切れ＝残1枚はポン不可、1枚切れ＝残2枚は重なっても残1枚でダブ東でも生牌役牌に劣りやすい）
+    if (isHonor(d) && !doraIds.includes(d)) {
+      if (discardRemaining === 0) discardedStrength *= 0.15;
+      else if (discardRemaining === 1) discardedStrength *= 0.3;
+      else if (discardRemaining === 2) discardedStrength *= 0.65;
+    }
     const lostNormalDora = doraIds.includes(d) ? 1 : 0;
     const doraLossCount = lostNormalDora + lostRedFive;
     const isDoraDiscard = doraLossCount > 0;
@@ -753,6 +761,7 @@ export function analyzeHand14(counts14, options = {}) {
       isOpenKataAgari,
       validWaitCount,
       isFuritenDiscard,
+      discardRemaining,
       discardedStrength,
     });
   }
@@ -772,7 +781,15 @@ export function analyzeHand14(counts14, options = {}) {
     const doraPenalty = -14 * (c.doraLossCount || 0);
     const openNoYakuPenalty = c.isOpenNoYaku ? -350 : c.isOpenKataAgari ? -28 : 0;
     const furitenPenalty = c.isFuritenDiscard ? -35 : 0;
-    const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
+    const blockBonus =
+      c.blocksAfter.blockStatus === 'ideal'
+        ? 2.5
+        : currentBlocks.blockCount < 5
+        ? // ブロック不足（3〜4ブロック）の局面で数牌ターツを自ら壊してブロック数を減らす打牌を抑制
+          c.blocksAfter.blockCount < currentBlocks.blockCount
+          ? -1.8
+          : 0.4
+        : 0;
     // すでに両面等が揃った6ブロック1シャンテンから不要な愚形ターツ（12/89ペンチャン・24/68カンチャン等）を払う場合、
     // 受け入れ・役が同条件なら「危険度の高い内側の牌を先切りして端寄りの安全牌を手元に残す（危険牌の先切り）」を優先する
     const isSafeKeepTaatsuDrop =

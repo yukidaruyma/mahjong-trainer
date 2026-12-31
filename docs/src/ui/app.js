@@ -454,7 +454,7 @@ class MahjongTrainerApp {
       const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!hadController) return;
-        const key = 'janri_sw_reloaded_v31';
+        const key = 'janri_sw_reloaded_v32';
         try {
           if (sessionStorage.getItem(key)) return;
           sessionStorage.setItem(key, '1');

@@ -3,7 +3,7 @@
  * Network-first 戦略で常に最新版を取得し、オフライン時はキャッシュから起動
  */
 
-const CACHE_NAME = 'janri-mahjong-v31';
+const CACHE_NAME = 'janri-mahjong-v32';
 const CORE_ASSETS = [
   './',
   './index.html',

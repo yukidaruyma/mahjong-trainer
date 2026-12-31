@@ -274,6 +274,26 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
       reasons.push(
         `七対子ルートでは通常手と逆に、放銃リスクが高く出にくい中張牌（**${rLabel}**）を先に切り、出やすく安全な字牌・端牌（**${tLabel}**）を単騎・重なり候補として残すのがセオリーです。`
       );
+    } else if (
+      isHonor(targetCand.discard) &&
+      isHonor(refCand.discard) &&
+      refCand.discardRemaining !== undefined &&
+      targetCand.discardRemaining !== undefined &&
+      refCand.discardRemaining < targetCand.discardRemaining
+    ) {
+      const refCutStr =
+        refCand.discardRemaining === 0
+          ? 'すでに4枚見え（枯れ）'
+          : refCand.discardRemaining === 1
+          ? 'すでに2枚切れ（残り1枚・ポン不可）'
+          : 'すでに1枚切れ（山残り2枚）';
+      const targetCutStr =
+        targetCand.discardRemaining >= 3
+          ? '生牌（山残り3枚）'
+          : `山残り${targetCand.discardRemaining}枚`;
+      reasons.push(
+        `**${rLabel}** は${refCutStr}で重なり・ポン成就率が大きく下がっている一方、**${tLabel}** は${targetCutStr}で重なりやすく鳴いてスピードアップしやすいため、**${rLabel}切り（${tLabel}残し）**の方が実戦期待値が高くなります。`
+      );
     } else {
       const seatWind = context.seatWind ?? m4?.seatWind ?? 27;
       const roundWind = context.roundWind ?? m4?.roundWind ?? 27;
@@ -2107,7 +2127,9 @@ const MODERN_MAHJONG_THEORY_RULES = `【厳守する現代麻雀理論（統計�
    - 食い下がり役（混一色3→2翻、三色・一通・チャンタ2→1翻、純チャン3→2翻、清一色6→5翻）と、副露時の役なしテンパイ（アガれない）に注意する。
 4. 現代麻雀の牌効率セオリー
    - 5ブロック理論：4面子＋1雀頭＝5ブロックが基準。6ブロック過多（ターツオーバー）は最弱ブロックから払い、4ブロック不足は中央数牌（3〜7）を残す。
-   - 孤立牌の強さ順：ドラ ≫ 3・7 ＞ 4・5・6 ＞ 2・8 ＞ 連風牌（ダブ東等） ＞ 単役牌 ＞ 1・9 ＞ オタ風。
+   - 孤立牌の強さ順：ドラ ≫ 3・7 ＞ 4・5・6 ＞ 2・8 ＞ 生牌の連風牌（ダブ東等） ＞ 生牌の単役牌 ＞ 1・9 ＞ オタ風。
+   - **1枚切れ・2枚切れ役牌の原則**：すでに場に1枚切られた役牌（山残り2枚）は、たとえダブ東であっても重なり確率が生牌の2/3に落ち、重なっても残り1枚でポン成就率が極めて低い。手牌に赤ドラやドラが内蔵されていて3シャンテン等でスピードが必要な場面では、1枚切れのダブ東より**生牌の役牌（残り3枚・重なっても2枚残り）を残す**方が局収支（期待値）で上回りやすい。2枚切れ（残り1枚）はポン不可。
+   - ブロック不足（3〜4ブロック）の序盤・中盤では、数牌ターツ（79索等）を自ら壊してブロック数を減らすより、不要な字牌・孤立牌から整理するのが基本。
    - ターツの強さ順：両面(8枚) ＝ リャンカン(8枚) ＞ フォロー付き愚形 ＞ カンチャン(4枚) ＞ ペンチャン(4枚)。二度受け（例：23と56で4が重複→12枚）のロスに注意。
    - 最強複合形（中ぶくれ4556・4連形3456・亜両面4566・暗刻両面45666・5枚連続34567）を安易に壊さない。
    - 不要ターツ落としの切り順（危険牌の先切り）：すでに両面等が揃った6ブロック1シャンテンから不要ペンチャン（12/89）やカンチャン（24/68）を払う場合、タンヤオ移行や変化の必要がなければ**危険度の高い内側の牌（2・8・4・6）から先切りし、安全な端寄りの牌（1・9・2・8）を1巡でも長く手元に残す**のがセオリー（1・9から切る利点は主に迷彩のみ）。
@@ -2154,6 +2176,25 @@ function buildBlocksSummaryLine(analysis) {
     blk.blockStatus === 'ideal' ? '5ブロック適正' : blk.blockStatus === 'over' ? `${blk.blockCount}ブロック過多（ターツオーバー）` : `${blk.blockCount}ブロック不足`;
   const routeNote = isChiitoi ? '【七対子ルート優先】' : isKokushi ? '【国士無双ルート優先】' : '';
   return `${routeNote}${statusJa}（${parts.join(' / ')}）`;
+}
+
+function buildHonorVisibilitySummary(analysis) {
+  if (!analysis || !analysis.candidates) return '';
+  const items = [];
+  for (const c of analysis.candidates) {
+    if (!isHonor(c.discard) || c.discardRemaining === undefined) continue;
+    const lbl = tileToShortLabel(c.discard);
+    const status =
+      c.discardRemaining >= 3
+        ? '生牌(山残3枚)'
+        : c.discardRemaining === 2
+        ? '1枚切れ(山残2枚・重なってもポン難)'
+        : c.discardRemaining === 1
+        ? '2枚切れ(山残1枚・ポン不可)'
+        : '4枚見え(枯れ)';
+    items.push(`${lbl}:${status}`);
+  }
+  return items.length > 0 ? items.join(' ／ ') : '';
 }
 
 function buildTopCandidateDiffs(analysis, m4, chosenDiscardId = null) {
@@ -2270,8 +2311,18 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
               ? `, 守備安全度:${m4.safetyMap.get(c.discard).label}(${m4.safetyMap.get(c.discard).score}点)`
               : '';
           const safeKeepTag = c.isSafeKeepTaatsuDrop ? ', 不要ターツ落とし(危険牌先切り優先)' : '';
+          const honorRemTag =
+            isHonor(c.discard) && c.discardRemaining !== undefined
+              ? c.discardRemaining >= 3
+                ? ', 生牌(山残3)'
+                : c.discardRemaining === 2
+                ? ', 1枚切れ(山残2)'
+                : c.discardRemaining === 1
+                ? ', 2枚切れ(山残1・ポン不可)'
+                : ', 枯れ(残0)'
+              : '';
           const ukeList = formatUkeireSummary(c.ukeireTiles, 8);
-          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}・${c.gradeLabel}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌:${c.ukeireKinds}種${c.ukeireCount}枚${gw}${yakuStr}${doraStrCand}${furiStrCand}${sf}${safeKeepTag} | 主な有効牌:${ukeList}`;
+          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}・${c.gradeLabel}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌:${c.ukeireKinds}種${c.ukeireCount}枚${gw}${yakuStr}${doraStrCand}${furiStrCand}${sf}${safeKeepTag}${honorRemTag} | 主な有効牌:${ukeList}`;
         })
         .join('\n')
     : '（鳴き判断中のため牌効率候補なし）';
@@ -2286,6 +2337,14 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
     const ldBest = ld.analysis.bestCandidate;
     const ldM4 = ld.context?.match4;
     const ldSafety = ldM4?.safetyMap?.get(ld.tileId);
+    const ldHandTiles = ld.context?.handTiles || [];
+    const ldRedFives = ldHandTiles.filter((t) => typeof t === 'object' && t.isRed).map((t) => tileToShortLabel(t.id, true));
+    const ldRedLine = ldRedFives.length > 0 ? `\n- 当時の手牌内の赤ドラ: ${ldRedFives.join('・')}（計${ldRedFives.length}枚）` : '';
+    const ldBlocksLine = buildBlocksSummaryLine(ld.analysis);
+    const ldHonorVis = buildHonorVisibilitySummary(ld.analysis);
+    const ldHonorLine = ldHonorVis ? `\n- 当時の手牌字牌の見え状況（重要）: ${ldHonorVis}` : '';
+    const ldDiffs = buildTopCandidateDiffs(ld.analysis, ldM4, ld.tileId);
+    const ldDiffBlock = ldDiffs ? `\n- 当時の最善手 vs 他候補・選択牌の厳密差分:\n${ldDiffs}` : '';
     const ldTop5 = ld.analysis.candidates
       .slice(0, 5)
       .map((c, idx) => {
@@ -2293,7 +2352,17 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
           ldM4 && ldM4.threats?.length > 0 && ldM4.safetyMap?.has(c.discard)
             ? `, 安全度:${ldM4.safetyMap.get(c.discard).label}(${ldM4.safetyMap.get(c.discard).score}点)`
             : '';
-        return `  ${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${c.gradeLabel}, ${SHANTEN_LABEL(c.shanten)}, 有効牌${c.ukeireKinds}種${c.ukeireCount}枚${sf})`;
+        const hRem =
+          isHonor(c.discard) && c.discardRemaining !== undefined
+            ? c.discardRemaining >= 3
+              ? ', 生牌(残3)'
+              : c.discardRemaining === 2
+              ? ', 1枚切れ(残2)'
+              : c.discardRemaining === 1
+              ? ', 2枚切れ(残1)'
+              : ', 枯れ(残0)'
+            : '';
+        return `  ${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${c.gradeLabel}, ${SHANTEN_LABEL(c.shanten)}, 有効牌${c.ukeireKinds}種${c.ukeireCount}枚${sf}${hRem})`;
       })
       .join('\n');
     const ldPfLine =
@@ -2309,11 +2378,12 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
     const ldSpecialLine = ldSpecialFlags.length > 0 ? `\n- 特記事項: ${ldSpecialFlags.join(' / ')}` : '';
     const ldTileLabel = tileToShortLabel(ld.tileId, Boolean(ld.isRed || ld.wastedRedFive));
     lastDiscardSection = `\n【1つ前の打牌（${ld.turn}巡目・振り返り評価用データ）】
-- 当時の手牌(14枚): ${handToJapaneseString(ld.context?.handTiles || [])}（${handToString(ld.context?.handTiles || [])}）
+- 当時の手牌(14枚): ${handToJapaneseString(ldHandTiles)}（${handToString(ldHandTiles)}）${ldRedLine}
+- 当時の5ブロック厳密分解: ${ldBlocksLine}${ldHonorLine}
 - ユーザーが切った牌: ${ldTileLabel}切り (順位${ldCand?.rank ?? '-'}位, ${ldCand?.gradeLabel ?? ''}, ${ldCand ? SHANTEN_LABEL(ldCand.shanten) : ''}, 有効牌${ldCand?.ukeireKinds ?? '-'}種${ldCand?.ukeireCount ?? '-'}枚${ldSafeLine})${ldSpecialLine}
 - 当時の牌効率最善手: ${tileToShortLabel(ldBest.discard)}切り (有効牌${ldBest.ukeireKinds}種${ldBest.ukeireCount}枚)${ldPfLine}
 - 当時の打牌候補トップ5:
-${ldTop5}\n`;
+${ldTop5}${ldDiffBlock}\n`;
   }
 
   let match4Section = '';
@@ -2380,12 +2450,17 @@ ${ldTop5}\n`;
     match4Section = `\n【一人麻雀の状態制約】\n- リーチ宣言済み（ツモ切りのみ可）\n`;
   }
 
+  const curHonorVis = !isClaimPrompt && !isRoundEnded ? buildHonorVisibilitySummary(analysis) : '';
+  const curHonorLine = curHonorVis ? `\n- 手牌字牌の見え状況（生牌／切れ）: ${curHonorVis}` : '';
+  const curRedFives = handTiles.filter((t) => typeof t === 'object' && t.isRed).map((t) => tileToShortLabel(t.id, true));
+  const curRedLine = curRedFives.length > 0 ? `\n- 手牌内の赤ドラ: ${curRedFives.join('・')}（計${curRedFives.length}枚）` : '';
+
   return `【現在の局面情報】
-- 手牌: ${handJa}（${handMpsz}）
+- 手牌: ${handJa}（${handMpsz}）${curRedLine}
 - 状況: ${turnStr} / ${doraStr}
 - ${windLine}
 - 現在のシャンテン数: ${analysis ? SHANTEN_LABEL(analysis.currentShanten) : '-'}
-- 5ブロック厳密分解: ${blocksLine}
+- 5ブロック厳密分解: ${blocksLine}${curHonorLine}
 ${match4Section}${lastDiscardSection}
 【厳密計算による打牌候補】
 ${topListText}${topDiffSection}`;
