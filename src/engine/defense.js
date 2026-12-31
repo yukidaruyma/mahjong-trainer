@@ -937,8 +937,14 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
           reason: '鳴いて即テンパイにはなりますが、序盤でドラなし・愚形待ち（最大4枚以下）の1,000点手になってしまうため、門前リーチで打点と良形変化を狙う方が期待値が高いです。',
         };
       }
-      // 相手リーチ中に門前からドラ0・愚形テンパイへ鳴くと守備力が激減する
-      if (!alreadyOpen && !isYakuhaiPon && opponentRiichiCount > 0 && doraTotal === 0 && bestFullYakuWaitTiles <= 4) {
+      // 相手リーチ中に門前からドラなし（2人リーチならドラ1以下）の愚形テンパイへ鳴くと守備力が激減する
+      if (
+        !alreadyOpen &&
+        !isYakuhaiPon &&
+        opponentRiichiCount > 0 &&
+        bestFullYakuWaitTiles <= 4 &&
+        (doraTotal === 0 || (opponentRiichiCount >= 2 && doraTotal < 2))
+      ) {
         return {
           recommend: 'SKIP',
           label: 'スルー推奨（相手リーチ対安手愚形）',

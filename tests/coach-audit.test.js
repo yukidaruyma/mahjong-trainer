@@ -857,6 +857,19 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
     },
   });
   assert.ok(kataTip && kataTip.tag === '片アガリ注意', `副露片アガリ時は片アガリ注意ワンポイントを出すべき: ${JSON.stringify(kataTip)}`);
+
+  // 60. テンパイ打牌のフリテン回避（河に西がある七対子テンパイは西切り5p単騎を1位に、河に2mがある23456mノベタンは2m切り36m待ちを1位に）
+  const chiiFuriAna = analyzeHand14(chiiTen.counts, { doraIds: [18], myDiscardIds: new Set([29]) });
+  assert.equal(chiiFuriAna.bestCandidate.discard, 29, '河に西(29)がある七対子テンパイではフリテン回避の西切り5筒単騎が1位であるべき');
+  const nobetanHand = parseHandString('23456m456p123789s');
+  const nobetanAna = analyzeHand14(nobetanHand.counts, { doraIds: [27], myDiscardIds: new Set([1]) }); // 2m捨て済み
+  assert.equal(nobetanAna.bestCandidate.discard, 1, '河に2mがある23456mノベタンではフリテン回避の2m切り(36m待ち)が1位であるべき');
+  const ansFuriDiff = answerLocalQuestion('なぜ6萬じゃなくて2萬なの？', nobetanAna, null, { handTiles: nobetanHand.tiles });
+  assert.ok(ansFuriDiff.includes('フリテン'), `フリテン回避の理由を明記すべき: ${ansFuriDiff}`);
+
+  // 61. スート省略の赤5質問（「赤5と普通の5はどっちを切るべき？」）に的確回答すること
+  const ansRed5Generic = answerLocalQuestion('赤5と普通の5はどっちを切るべき？', penchanAna, null, { handTiles: penchanHand.tiles });
+  assert.ok(ansRed5Generic.includes('通常の5') && ansRed5Generic.includes('赤5'), `スート省略の赤5質問に回答すべき: ${ansRed5Generic}`);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

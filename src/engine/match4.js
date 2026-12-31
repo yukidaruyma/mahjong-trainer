@@ -310,6 +310,7 @@ export class Match4Engine {
 
     const forbidden = p.justCalled && p.forbiddenDiscardIds.size > 0 ? p.forbiddenDiscardIds : null;
 
+    const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
     this.playerAnalysis = analyzeHand14(counts, {
       externalVisible: extVis,
       doraIds: [this.doraId],
@@ -319,6 +320,7 @@ export class Match4Engine {
       fixedMelds: p.openMelds.length,
       openMelds: p.openMelds,
       forbiddenDiscards: forbidden,
+      myDiscardIds,
       computeLookahead: true,
     });
 
@@ -991,6 +993,7 @@ export class Match4Engine {
     const extVis = vis.map((v, i) => Math.max(0, v - counts[i]));
     const redIds = p.hand.filter((t) => t.isRed).map((t) => t.id);
     const forbidden = p.justCalled && p.forbiddenDiscardIds.size > 0 ? p.forbiddenDiscardIds : null;
+    const cpuDiscardIds = new Set(p.discards.map((d) => d.tile.id));
     const analysis = analyzeHand14(counts, {
       externalVisible: extVis,
       doraIds: [this.doraId],
@@ -1000,6 +1003,7 @@ export class Match4Engine {
       fixedMelds: p.openMelds.length,
       openMelds: p.openMelds,
       forbiddenDiscards: forbidden,
+      myDiscardIds: cpuDiscardIds,
       computeLookahead: false,
     });
 

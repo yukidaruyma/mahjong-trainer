@@ -624,10 +624,12 @@ export function analyzeHand14(counts14, options = {}) {
     fixedMelds = 0,
     openMelds = [],
     forbiddenDiscards = null,
+    myDiscardIds = null,
     computeLookahead = true,
   } = options;
 
   const actualFixedMelds = Math.max(fixedMelds, openMelds.length);
+  const myDiscardSet = myDiscardIds ? new Set(myDiscardIds) : null;
   const forbiddenSet = forbiddenDiscards ? new Set(forbiddenDiscards) : new Set();
   const hasLegalOutsideForbidden =
     forbiddenSet.size > 0 && counts14.some((c, id) => c > 0 && !forbiddenSet.has(id));
@@ -723,6 +725,11 @@ export function analyzeHand14(counts14, options = {}) {
     const lostNormalDora = doraIds.includes(d) ? 1 : 0;
     const doraLossCount = lostNormalDora + lostRedFive;
     const isDoraDiscard = doraLossCount > 0;
+    // テンパイ打牌時に「自分の河に待ち牌がある」または「今切った牌自身が待ちに含まれる」フリテン待ちかを検出
+    const isFuritenDiscard =
+      ukeire.shanten === 0 &&
+      ukeire.ukeireTiles.length > 0 &&
+      ukeire.ukeireTiles.some((u) => u.id === d || (myDiscardSet !== null && myDiscardSet.has(u.id)));
 
     counts14[d]++;
 
@@ -745,6 +752,7 @@ export function analyzeHand14(counts14, options = {}) {
       isOpenNoYaku,
       isOpenKataAgari,
       validWaitCount,
+      isFuritenDiscard,
       discardedStrength,
     });
   }
@@ -763,6 +771,7 @@ export function analyzeHand14(counts14, options = {}) {
     const lookaheadScore = c.avgNextUkeire !== null ? c.avgNextUkeire * 0.45 : 0;
     const doraPenalty = -14 * (c.doraLossCount || 0);
     const openNoYakuPenalty = c.isOpenNoYaku ? -350 : c.isOpenKataAgari ? -28 : 0;
+    const furitenPenalty = c.isFuritenDiscard ? -35 : 0;
     const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
     // すでに両面等が揃った6ブロック1シャンテンから不要な愚形ターツ（12/89ペンチャン・24/68カンチャン等）を払う場合、
     // 受け入れ・役が同条件なら「危険度の高い内側の牌を先切りして端寄りの安全牌を手元に残す（危険牌の先切り）」を優先する
@@ -795,6 +804,7 @@ export function analyzeHand14(counts14, options = {}) {
       c.yakuBonus * 3.5 +
       doraPenalty +
       openNoYakuPenalty +
+      furitenPenalty +
       blockBonus +
       tieBreak;
 

@@ -201,6 +201,10 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
     lines.push(
       `**${tLabel}** を切ると副露済みの状態で **アガリ役が一切なくなる（役なしテンパイ）** ため、アガれなくなってしまうのが最大の理由です！（**${rLabel}切り** ならアガリ役が成立します）`
     );
+  } else if (targetCand.isFuritenDiscard && !refCand.isFuritenDiscard) {
+    lines.push(
+      `**${tLabel}** を切ると待ち牌が自分の河にある（または今切った牌自身と被る）**フリテン待ち（ロン不可・ツモ和了のみ）** になってしまうため、非フリテンで他家からもロンできる **${rLabel}切り** の方が圧倒的に有利です！`
+    );
   } else if (isWorseShanten) {
     lines.push(
       `**${tLabel}** を切るとシャンテン数が **${SHANTEN_LABEL(refCand.shanten)} → ${SHANTEN_LABEL(targetCand.shanten)}** に戻ってしまうのが一番の理由です！`
@@ -1067,6 +1071,14 @@ function answerGlossaryQuestion(question, context = {}) {
  */
 function answerRuleQuestion(question) {
   const q = (question || '').trim();
+  if (/(赤5|赤五|赤ドラ)/.test(q) && /(普通|通常|黒|どっち|比べ|切る|残す|違)/.test(q) && detectMentionedTiles(q).length === 0) {
+    return [
+      '**必ず「通常の5」から先に切り、「赤5（赤ドラ）」を手牌に残すのが鉄則です！**',
+      '',
+      '・通常5と赤5は形（受け入れ枚数・待ち・役）はまったく同じですが、**赤5を手牌に含めてアガるだけで無条件に＋1翻（赤ドラ）**が付きます',
+      '・同じ5を2枚持っているときに赤5を切ってしまうのは純粋な打点損になるため、常に通常5から切る癖をつけましょう。',
+    ].join('\n');
+  }
   if (/(ポン|チー|鳴い|鳴く|副露)/.test(q) && /(門前|メンゼン|めんぜん|リーチ|立直|平和|ピンフ|七対子)/.test(q)) {
     return [
       '**はい、1回でもポン・チー（または大明槓）をすると「門前（メンゼン）」ではなくなります。**',
@@ -2133,6 +2145,7 @@ function buildTopCandidateDiffs(analysis, m4, chosenDiscardId = null) {
     }
     if (cand.isDoraDiscard && !best.isDoraDiscard) notes.push(`${cLabel}はドラ切りの打点損`);
     if (cand.isOpenNoYaku && !best.isOpenNoYaku) notes.push(`${cLabel}切りは副露役なしテンパイ`);
+    if (cand.isFuritenDiscard && !best.isFuritenDiscard) notes.push(`${cLabel}切りはフリテン待ち（ロン不可）`);
     if (m4?.threats?.length > 0 && m4.safetyMap?.has(cand.discard) && m4.safetyMap?.has(best.discard)) {
       const sBest = m4.safetyMap.get(best.discard);
       const sCand = m4.safetyMap.get(cand.discard);
@@ -2197,13 +2210,14 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
             ? `, 見込める要素:${c.yakuPotential.join('・')}`
             : '';
           const doraStrCand = c.isDoraDiscard ? ', ⚠ドラ切り' : '';
+          const furiStrCand = c.isFuritenDiscard ? ', ⚠フリテン待ち(ロン不可)' : '';
           const sf =
             m4 && m4.threats.length > 0 && m4.safetyMap.has(c.discard)
               ? `, 守備安全度:${m4.safetyMap.get(c.discard).label}(${m4.safetyMap.get(c.discard).score}点)`
               : '';
           const safeKeepTag = c.isSafeKeepTaatsuDrop ? ', 不要ターツ落とし(危険牌先切り優先)' : '';
           const ukeList = formatUkeireSummary(c.ukeireTiles, 8);
-          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}・${c.gradeLabel}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌:${c.ukeireKinds}種${c.ukeireCount}枚${gw}${yakuStr}${doraStrCand}${sf}${safeKeepTag} | 主な有効牌:${ukeList}`;
+          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}・${c.gradeLabel}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌:${c.ukeireKinds}種${c.ukeireCount}枚${gw}${yakuStr}${doraStrCand}${furiStrCand}${sf}${safeKeepTag} | 主な有効牌:${ukeList}`;
         })
         .join('\n')
     : '（鳴き判断中のため牌効率候補なし）';
