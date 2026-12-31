@@ -18,6 +18,7 @@ import {
 import { Match4Engine } from '../src/engine/match4.js';
 import {
   answerLocalQuestion,
+  buildGeminiPrompt,
   buildSituationContextText,
   detectMentionedTiles,
   explainAnalysis,
@@ -25,6 +26,15 @@ import {
   generateRoundSummaryAdvice,
 } from '../src/coach/coach.js';
 import { NANIKIRU_PROBLEMS } from '../src/data/nanikiruProblems.js';
+import {
+  EFFICIENCY_LESSONS,
+  SCORING_QUIZZES,
+  SHAPE_LAB_ITEMS,
+  STUDY_CHAPTERS,
+  UKEIRE_DRILLS,
+  YAKU_CATALOG,
+} from '../src/data/studyData.js';
+import { calculateUkeire } from '../src/engine/efficiency.js';
 
 const FORBIDDEN_OPEN_PATTERNS = [
   /先制リーチを目指/,
@@ -779,4 +789,108 @@ test('coach全場面検証: 12試合ランダム対局の全手番＋全何切�
     });
     assert.ok(tip && tip.title && tip.body && !/undefined|NaN/.test(`${tip.title} ${tip.body}`), `${prob.id} ワンポイント正常`);
   }
+});
+
+test('座学・役・点数タブ連携: 牌効率マスター道場（7ステップ・複合形ラボ・有効牌ドリル）や他章で一人麻雀に引っ張られず正確に回答すること', () => {
+  const effChapter = STUDY_CHAPTERS[0];
+  const baseDojoStudy = {
+    chapterId: effChapter.id,
+    chapterTitle: effChapter.title,
+    chapterBadge: effChapter.badge,
+    chapterSummary: effChapter.summary,
+    subLabel: '牌効率マスター道場（7ステップ講座）',
+    dojoTab: 'lessons',
+    lessons: EFFICIENCY_LESSONS,
+    allShapes: SHAPE_LAB_ITEMS,
+  };
+
+  // 1. 7ステップ講座で「STEP 2」「なぜ3・7が最強？」「牌効率マスター道場」等を聞いたとき
+  const ansStep2 = answerLocalQuestion('STEP 2を詳しく教えて', null, null, { study: baseDojoStudy });
+  assert.ok(ansStep2.includes('STEP 2') && ansStep2.includes('3・7'), `STEP 2の内容が返ること: ${ansStep2}`);
+  assert.equal(ansStep2.includes('一人麻雀'), false);
+
+  const ansDojoOverview = answerLocalQuestion('牌効率マスター道場について教えて', null, null, { study: baseDojoStudy });
+  assert.ok(ansDojoOverview.includes('牌効率マスター道場') && ansDojoOverview.includes('STEP 1'), `道場全体ガイドが返ること: ${ansDojoOverview}`);
+
+  const ansNidouke = answerLocalQuestion('二度受けの罠を教えて', null, null, { study: baseDojoStudy });
+  assert.ok(ansNidouke.includes('二度受け') && ansNidouke.includes('12枚'), `二度受けの解説が返ること: ${ansNidouke}`);
+
+  // 2. 複合形＆変化ラボで現在表示中の形（中ぶくれ形）について質問したとき
+  const shapeStudy = {
+    ...baseDojoStudy,
+    dojoTab: 'shapelab',
+    activeShape: SHAPE_LAB_ITEMS[0],
+    subLabel: `牌効率マスター道場（複合形ラボ：${SHAPE_LAB_ITEMS[0].name}）`,
+  };
+  const ansShape = answerLocalQuestion('今見ている複合形のポイントを教えて', null, null, { study: shapeStudy });
+  assert.ok(ansShape.includes('中ぶくれ形') && ansShape.includes('3萬'), `選択中の複合形と変化パターンが返ること: ${ansShape}`);
+
+  // 3. 有効牌カウントドリルでヒント（未回答）と解説を聞いたとき
+  const drill0 = UKEIRE_DRILLS[0];
+  const parsed0 = parseHandString(drill0.hand13);
+  const uke0 = calculateUkeire(parsed0.counts, parsed0.counts);
+  const drillStudy = {
+    ...baseDojoStudy,
+    dojoTab: 'drill',
+    activeDrill: {
+      index: 0,
+      total: UKEIRE_DRILLS.length,
+      drill: drill0,
+      handJa: '2萬3萬9萬9萬5筒6筒1索2索3索7索8索9索西',
+      ukeire: uke0,
+      selected: null,
+    },
+    subLabel: '牌効率マスター道場（有効牌ドリル 第1問）',
+  };
+  const ansHint = answerLocalQuestion('答えを見ずに数え方のヒントを教えて', null, null, { study: drillStudy });
+  assert.ok(ansHint.includes('ヒント') && !ansHint.includes('正解：**4種 16枚**'), `未回答ヒントでは答えを直接バラさないこと: ${ansHint}`);
+
+  const ansDrillExp = answerLocalQuestion('この問題の有効牌と解説を教えて', null, null, { study: drillStudy });
+  assert.ok(ansDrillExp.includes('4種 16枚') && ansDrillExp.includes('1萬(4枚)'), `有効牌ドリルの厳密解説が返ること: ${ansDrillExp}`);
+
+  // 4. Gemini用システムコンテキスト＆プロンプトに「座学」内容のみが入り、一人麻雀の手牌・打牌候補が一切混入しないこと
+  const studySysCtx = buildSituationContextText(null, null, { study: drillStudy });
+  assert.ok(studySysCtx.includes('【現在の表示画面：座学・役・点数タブ】'), '座学タブ表示中ヘッダが含まれること');
+  assert.ok(studySysCtx.includes('牌効率マスター道場'), '牌効率マスター道場が含まれること');
+  assert.ok(studySysCtx.includes('有効牌 4種16枚'), 'ドリルの厳密計算結果が含まれること');
+  assert.equal(studySysCtx.includes('【厳密計算による打牌候補】'), false, '一人麻雀の打牌候補セクションが混入しないこと');
+
+  const studyPrompt = buildGeminiPrompt('牌効率マスター道場のコツは？', null, null, { study: baseDojoStudy });
+  assert.ok(studyPrompt.includes('座学・役・点数') && studyPrompt.includes('牌効率マスター道場'));
+
+  // 5. 役一覧・点数計算クイズでも座学コンテキストで正確に回答できること
+  const yakuStudy = {
+    chapterId: 'yaku',
+    chapterTitle: '3. 役一覧（実戦頻度・図解）',
+    chapterBadge: '必須知識',
+    chapterSummary: '',
+    subLabel: '役一覧（すべて）',
+    yakuFilter: 'すべて',
+    yakuList: YAKU_CATALOG,
+    allYaku: YAKU_CATALOG,
+  };
+  const ansMust4 = answerLocalQuestion('まず覚えるべき必須4役を教えて', null, null, { study: yakuStudy });
+  assert.ok(ansMust4.includes('立直') && ansMust4.includes('平和'), `必須4役が返ること: ${ansMust4}`);
+
+  const scoringStudy = {
+    chapterId: 'scoring',
+    chapterTitle: '4. 点数計算＆早見表・クイズ',
+    chapterBadge: '実践スキル',
+    chapterSummary: '',
+    subLabel: '点数計算＆クイズ（第1問）',
+    scoring: {
+      calcHan: 3,
+      calcFu: 30,
+      calcDealer: false,
+      calcTsumo: false,
+      calcResult: { text: '3,900点', total: 3900 },
+      invalidComboReason: null,
+      quizIndex: 0,
+      quizTotal: SCORING_QUIZZES.length,
+      activeQuiz: SCORING_QUIZZES[0],
+      quizSelected: null,
+    },
+  };
+  const ansScoreQuiz = answerLocalQuestion('今の点数計算クイズの解説を教えて', null, null, { study: scoringStudy });
+  assert.ok(ansScoreQuiz.includes('700 / 1,300点'), `点数計算クイズ解説が返ること: ${ansScoreQuiz}`);
 });

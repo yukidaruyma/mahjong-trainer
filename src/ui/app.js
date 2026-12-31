@@ -35,6 +35,61 @@ const QUICK_CHIPS_MATCH4 = [
   { q: '鳴き・リーチはどう判断する？', label: '鳴き・リーチ判断' },
 ];
 
+function getStudyQuickChips(study) {
+  if (!study || study.chapterId === 'efficiency') {
+    if (study?.dojoTab === 'shapelab') {
+      return [
+        { q: '今見ている複合形のポイントを教えて', label: 'この形のポイント' },
+        { q: 'どの牌を引くと強い形に変化する？', label: '変化パターンを解説' },
+        { q: '他の複合形7パターンをまとめて', label: '全複合形まとめ' },
+        { q: '二度受けの罠を教えて', label: '二度受けとは？' },
+      ];
+    }
+    if (study?.dojoTab === 'drill') {
+      return [
+        { q: '答えを見ずに数え方のヒントを教えて', label: '数え方のヒント' },
+        { q: 'この問題の有効牌と解説を教えて', label: 'この問題の解説' },
+        { q: '牌効率マスター道場のまとめを教えて', label: '道場の全体まとめ' },
+      ];
+    }
+    return [
+      { q: '牌効率マスター道場のまとめを教えて', label: '道場の全体まとめ' },
+      { q: '5ブロック理論をわかりやすく教えて', label: '5ブロック理論' },
+      { q: 'なぜ3・7の孤立牌が最強なの？', label: 'なぜ3・7が最強？' },
+      { q: '二度受けの罠を教えて', label: '二度受けの罠' },
+      { q: '受け入れ枚数と良形率はどっちが大事？', label: '枚数 vs 良形率' },
+    ];
+  }
+  if (study.chapterId === 'essence') {
+    return [
+      { q: '麻雀が「強い」とは？ポイントを教えて', label: '強さの本質' },
+      { q: '強者のスタッツ目安（和了率・放銃率）を教えて', label: '強者のスタッツ目安' },
+      { q: '麻雀の5大能力を教えて', label: '5大能力とは？' },
+    ];
+  }
+  if (study.chapterId === 'yaku') {
+    return [
+      { q: 'まず覚えるべき必須4役を教えて', label: '必須4役を解説' },
+      { q: '鳴いても成立する主な役は？', label: '鳴きOKの役' },
+      { q: '平和（ピンフ）の条件を詳しく教えて', label: '平和の条件' },
+      { q: '混一色（ホンイツ）の狙い方を教えて', label: 'ホンイツ解説' },
+    ];
+  }
+  if (study.chapterId === 'scoring') {
+    return [
+      { q: 'よく出る4つの符の覚え方を教えて', label: '4つの符の覚え方' },
+      { q: '今の点数計算クイズのヒントを教えて', label: 'クイズのヒント' },
+      { q: '今の点数計算クイズの解説を教えて', label: 'クイズの解説' },
+    ];
+  }
+  return [
+    { q: 'ベタオリの安全度ランキングを教えて', label: '安全度ランキング' },
+    { q: '押し引きの3原則をわかりやすく教えて', label: '押し引き3原則' },
+    { q: '筋（スジ）とは？', label: '筋（スジ）とは？' },
+    { q: '壁（ノーチャンス）とは？', label: '壁（カベ）とは？' },
+  ];
+}
+
 class MahjongTrainerApp {
   constructor() {
     this.settings = this.loadSettings();
@@ -56,7 +111,9 @@ class MahjongTrainerApp {
     this.nanikiru = new NanikiruTrainer(document.getElementById('tab-nanikiru'), (ctx) =>
       this.updateCoachContext(ctx)
     );
-    this.study = new StudyView(document.getElementById('tab-study'));
+    this.study = new StudyView(document.getElementById('tab-study'), (ctx) =>
+      this.updateCoachContext(ctx)
+    );
     this.match4 = new Match4View(document.getElementById('tab-match4'), (ctx) =>
       this.updateCoachContext(ctx)
     );
@@ -115,15 +172,21 @@ class MahjongTrainerApp {
 
         if (target === 'solo') this.solo.pushCoachContext(null, false);
         if (target === 'nanikiru') this.nanikiru.pushCoachContext(false);
+        this.study.setActive(target === 'study');
         this.match4.setActive(target === 'match4');
-        this.renderQuickChips(target);
+        this.renderQuickChips(target, target === 'study' ? this.coachState?.context?.study : null);
       });
     });
   }
 
-  renderQuickChips(tabName) {
+  renderQuickChips(tabName, studyCtx = null) {
     const container = document.getElementById('coach-quick-chips');
-    const chips = tabName === 'match4' ? QUICK_CHIPS_MATCH4 : QUICK_CHIPS_EFFICIENCY;
+    const chips =
+      tabName === 'match4'
+        ? QUICK_CHIPS_MATCH4
+        : tabName === 'study'
+        ? getStudyQuickChips(studyCtx || this.coachState?.context?.study)
+        : QUICK_CHIPS_EFFICIENCY;
     container.innerHTML = chips
       .map((c) => `<button type="button" class="chip" data-q="${c.q}">${c.label}</button>`)
       .join('');
@@ -156,15 +219,23 @@ class MahjongTrainerApp {
         return;
       }
       const typed = this.inputEl.value.trim();
+      const isStudy = this.coachState.source === 'study' || Boolean(this.coachState.context?.study);
+      const defaultPrompt = isStudy
+        ? `現在開いている「${this.coachState.context?.study?.subLabel || this.coachState.label}」について、初心者にも分かりやすくポイントを教えてください。`
+        : 'ここで何を切るのが一番良いですか？理由と今後の手組みのコツを教えてください。';
       const prompt = buildGeminiPrompt(
-        typed || 'ここで何を切るのが一番良いですか？理由と今後の手組みのコツを教えてください。',
+        typed || defaultPrompt,
         this.coachState.analysis,
         this.coachState.chosenDiscardId,
         this.coachState.context
       );
       try {
         await navigator.clipboard.writeText(prompt);
-        this.showToast('正確な局面データをコピーしました。Geminiに貼り付けて質問できます');
+        this.showToast(
+          isStudy
+            ? '座学ページの学習内容をコピーしました。Geminiに貼り付けて質問できます'
+            : '正確な局面データをコピーしました。Geminiに貼り付けて質問できます'
+        );
       } catch {
         // clipboard API非対応時のフォールバック
         const ta = document.createElement('textarea');
@@ -386,7 +457,23 @@ class MahjongTrainerApp {
 
   updateCoachContext(ctx) {
     this.coachState = ctx;
-    this.contextBarEl.textContent = `対象局面：${ctx.label}`;
+    const isStudy = ctx.source === 'study' || Boolean(ctx.context?.study);
+    this.contextBarEl.textContent = isStudy ? `対象：${ctx.label}` : `対象局面：${ctx.label}`;
+    const copyBtn = document.getElementById('btn-copy-gemini');
+    if (copyBtn) {
+      copyBtn.textContent = isStudy ? '内容コピー' : '局面コピー';
+      copyBtn.title = isStudy
+        ? '現在開いている座学コンテンツをコピーしてGemini等に貼り付けできます'
+        : '現在の手牌と計算データをコピーしてGemini等に貼り付けできます';
+    }
+    if (this.inputEl) {
+      this.inputEl.placeholder = isStudy
+        ? '例：STEP 2を詳しく / なぜ3・7が最強？ / 中ぶくれ形とは？'
+        : '例：何で西がだめなの？ / 3pと7sの違いは？';
+    }
+    if (isStudy) {
+      this.renderQuickChips('study', ctx.context?.study);
+    }
     if (ctx.announce) {
       const autoText = explainAnalysis(ctx.analysis, ctx.chosenDiscardId, ctx.context);
       this.appendMessage('ai', `【局面解説：${ctx.label}】\n${autoText}`);
@@ -401,32 +488,41 @@ class MahjongTrainerApp {
 
   async handleUserQuestion(question) {
     if (this.isSending) return;
-    this.appendMessage('user', question);
+    const currentScope = this.coachState?.source === 'study' || this.coachState?.context?.study ? 'study' : 'game';
+    this.appendMessage('user', question, true, currentScope);
 
     if (!this.coachState) {
-      this.appendMessage('ai', 'まずは「一人麻雀」か「何切るドリル」で手牌を開いてみてください！');
+      this.appendMessage('ai', 'まずは「一人麻雀」「何切るドリル」「座学・役・点数」などのタブを開いてみてください！', true, currentScope);
       return;
     }
 
     // APIキーが設定されていればGemini API（無料枠・マルチターン会話）に送信、未設定なら無料内蔵会話コーチが即答
     if (this.settings.apiKey) {
       this.isSending = true;
-      const loadingEl = this.appendMessage('ai', 'Geminiコーチが局面データをもとに回答を作成中...', false);
+      const loadingMsg =
+        currentScope === 'study'
+          ? 'Geminiコーチが座学コンテンツをもとに回答を作成中...'
+          : 'Geminiコーチが局面データをもとに回答を作成中...';
+      const loadingEl = this.appendMessage('ai', loadingMsg, false, currentScope);
       try {
         const systemContext = buildSituationContextText(
           this.coachState.analysis,
           this.coachState.chosenDiscardId,
           this.coachState.context
         );
+        // タブ種別（座学 vs 対局）が切り替わった際に前タブの会話履歴へ引っ張られないよう同一スコープのみ渡す
+        const scopedHistory = this.chatHistory
+          .slice(0, -1)
+          .filter((m) => m.scope === currentScope);
         const reply = await askGeminiApi({
           apiKey: this.settings.apiKey,
           model: this.settings.model,
           systemContext,
-          history: this.chatHistory.slice(0, -1),
+          history: scopedHistory,
           userQuestion: question,
         });
         loadingEl.innerHTML = this.formatMarkdownLight(reply);
-        this.chatHistory.push({ role: 'ai', text: reply });
+        this.chatHistory.push({ role: 'ai', text: reply, scope: currentScope });
       } catch (err) {
         const fallback = answerLocalQuestion(
           question,
@@ -436,7 +532,7 @@ class MahjongTrainerApp {
         );
         const msg = `⚠️ ${err.message}\n（代わりに無料内蔵コーチが回答します）\n\n${fallback}`;
         loadingEl.innerHTML = this.formatMarkdownLight(msg);
-        this.chatHistory.push({ role: 'ai', text: msg });
+        this.chatHistory.push({ role: 'ai', text: msg, scope: currentScope });
       } finally {
         this.isSending = false;
         this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
@@ -448,7 +544,7 @@ class MahjongTrainerApp {
         this.coachState.chosenDiscardId,
         this.coachState.context
       );
-      this.appendMessage('ai', reply);
+      this.appendMessage('ai', reply, true, currentScope);
     }
   }
 
@@ -466,14 +562,14 @@ class MahjongTrainerApp {
       .replace(/`(.+?)`/g, '<code>$1</code>');
   }
 
-  appendMessage(role, text, recordHistory = true) {
+  appendMessage(role, text, recordHistory = true, scope = 'game') {
     const div = document.createElement('div');
     div.className = `chat-msg chat-msg--${role}`;
     div.innerHTML = this.formatMarkdownLight(text);
     this.messagesEl.appendChild(div);
     this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
     if (recordHistory) {
-      this.chatHistory.push({ role, text });
+      this.chatHistory.push({ role, text, scope });
       if (this.chatHistory.length > 24) this.chatHistory.shift();
     }
     return div;

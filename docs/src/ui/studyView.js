@@ -15,7 +15,7 @@ import {
   UKEIRE_DRILLS,
   YAKU_CATALOG,
 } from '../data/studyData.js';
-import { parseHandString, tileToShortLabel } from '../engine/tiles.js';
+import { handToJapaneseString, parseHandString, tileToShortLabel } from '../engine/tiles.js';
 import { calculateUkeire } from '../engine/efficiency.js';
 import { calculatePoints } from '../engine/scoring.js';
 import { renderTileSvg } from './tileSvg.js';
@@ -26,8 +26,10 @@ function renderTileStrip(mpsz, size = 'sm') {
 }
 
 export class StudyView {
-  constructor(containerEl) {
+  constructor(containerEl, onCoachContextUpdate = null) {
     this.container = containerEl;
+    this.onCoachContextUpdate = onCoachContextUpdate;
+    this.isActive = false;
     this.activeChapterId = STUDY_CHAPTERS[0].id; // デフォルトは「1. 牌効率マスター道場」
     this.dojoTab = 'lessons'; // 'lessons' | 'shapelab' | 'drill'
     this.activeShapeId = SHAPE_LAB_ITEMS[0].id;
@@ -47,6 +49,106 @@ export class StudyView {
     this.quizSelected = null;
 
     this.render();
+  }
+
+  setActive(active) {
+    this.isActive = Boolean(active);
+    if (this.isActive) {
+      this.pushCoachContext();
+    }
+  }
+
+  buildStudyContextPayload() {
+    const chapter = STUDY_CHAPTERS.find((c) => c.id === this.activeChapterId) || STUDY_CHAPTERS[0];
+    const study = {
+      chapterId: chapter.id,
+      chapterTitle: chapter.title,
+      chapterBadge: chapter.badge,
+      chapterSummary: chapter.summary,
+      subLabel: chapter.title,
+    };
+
+    if (chapter.isEfficiencyDojo) {
+      study.dojoTab = this.dojoTab;
+      study.lessons = EFFICIENCY_LESSONS;
+      study.allShapes = SHAPE_LAB_ITEMS;
+
+      if (this.dojoTab === 'lessons') {
+        study.subLabel = '牌効率マスター道場（7ステップ講座）';
+      } else if (this.dojoTab === 'shapelab') {
+        const shape = SHAPE_LAB_ITEMS.find((s) => s.id === this.activeShapeId) || SHAPE_LAB_ITEMS[0];
+        study.activeShape = shape;
+        study.subLabel = `牌効率マスター道場（複合形ラボ：${shape.name}）`;
+      } else {
+        const drill = UKEIRE_DRILLS[this.ukeDrillIndex] || UKEIRE_DRILLS[0];
+        const parsed = parseHandString(drill.hand13);
+        const ukeire = calculateUkeire(parsed.counts, parsed.counts);
+        study.activeDrill = {
+          index: this.ukeDrillIndex,
+          total: UKEIRE_DRILLS.length,
+          drill,
+          handJa: handToJapaneseString(parsed.tiles),
+          ukeire,
+          selected: this.ukeDrillSelected,
+        };
+        study.subLabel = `牌効率マスター道場（有効牌ドリル 第${this.ukeDrillIndex + 1}問）`;
+      }
+    } else if (chapter.isYakuCatalog) {
+      const filtered =
+        this.yakuFilter === 'すべて'
+          ? YAKU_CATALOG
+          : YAKU_CATALOG.filter((y) => y.tier === this.yakuFilter);
+      study.yakuFilter = this.yakuFilter;
+      study.yakuList = filtered;
+      study.allYaku = YAKU_CATALOG;
+      study.subLabel = `役一覧（${this.yakuFilter}）`;
+    } else if (chapter.isScoringLab) {
+      const invalidComboReason =
+        this.calcHan < 5 && this.calcFu === 20 && (!this.calcTsumo || this.calcHan === 1)
+          ? '20符は平和ツモ（2翻以上）専用の符です'
+          : this.calcHan < 5 && this.calcFu === 25 && this.calcHan === 2 && this.calcTsumo
+          ? '七対子ツモは門前ツモ(1翻)が必ず付くため3翻以上のみ存在します'
+          : this.calcHan < 5 && this.calcFu === 25 && this.calcHan === 1
+          ? '25符（七対子）は2翻以上のみ存在します'
+          : null;
+      const calcResult = calculatePoints(
+        this.calcHan,
+        this.calcFu,
+        this.calcDealer,
+        this.calcTsumo,
+        this.calcHan >= 13
+      );
+      study.scoring = {
+        calcHan: this.calcHan,
+        calcFu: this.calcFu,
+        calcDealer: this.calcDealer,
+        calcTsumo: this.calcTsumo,
+        calcResult,
+        invalidComboReason,
+        quizIndex: this.quizIndex,
+        quizTotal: SCORING_QUIZZES.length,
+        activeQuiz: SCORING_QUIZZES[this.quizIndex],
+        quizSelected: this.quizSelected,
+      };
+      study.subLabel = `点数計算＆クイズ（第${this.quizIndex + 1}問）`;
+    } else {
+      study.sections = chapter.sections || [];
+      study.subLabel = chapter.title;
+    }
+
+    return {
+      source: 'study',
+      label: `座学・${study.subLabel}`,
+      analysis: null,
+      chosenDiscardId: null,
+      context: { study },
+      announce: false,
+    };
+  }
+
+  pushCoachContext() {
+    if (!this.onCoachContextUpdate) return;
+    this.onCoachContextUpdate(this.buildStudyContextPayload());
   }
 
   renderEfficiencyDojo() {
@@ -436,6 +538,9 @@ export class StudyView {
     `;
 
     this.bindEvents();
+    if (this.isActive) {
+      this.pushCoachContext();
+    }
   }
 
   bindEvents() {

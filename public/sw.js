@@ -3,7 +3,7 @@
  * Network-first 戦略で常に最新版を取得し、オフライン時はキャッシュから起動
  */
 
-const CACHE_NAME = 'janri-mahjong-v20';
+const CACHE_NAME = 'janri-mahjong-v22';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -51,7 +51,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200) {
           const clone = res.clone();

@@ -278,6 +278,9 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
  * 局面解析から構造化された分かりやすい自動解説を生成
  */
 export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) {
+  if (context.study) {
+    return answerStudyLocalQuestion('このページのポイントを教えて', context.study, context);
+  }
   const m4 = context.match4;
   if (m4 && (m4.phase === 'round_over' || m4.phase === 'match_over')) {
     const title = m4.phase === 'match_over' ? '東風戦が終了しました' : `${m4.roundTitle || 'この局'}は終了しました`;
@@ -976,18 +979,349 @@ function answerRuleQuestion(question) {
 }
 
 /**
- * 完全無料の内蔵会話コーチ（用語辞典・文脈・直前打牌・2牌比較・自然な日本語質問に対応）
+ * 講座1ステップ（EFFICIENCY_LESSONS）をわかりやすく整形
+ */
+function formatEfficiencyLesson(lesson) {
+  const pts = (lesson.points || []).map((p) => `・${p}`).join('\n');
+  const handJa = lesson.exampleHand ? handToJapaneseString(parseHandString(lesson.exampleHand).tiles) : '';
+  return [
+    `**【牌効率マスター道場 ${lesson.step}】${lesson.title}**`,
+    '',
+    `鉄則：**${lesson.keyRule}**`,
+    '',
+    pts,
+    handJa ? `\n例牌：${handJa}（${lesson.exampleHand}）` : '',
+    lesson.exampleCaption ? `解説：${lesson.exampleCaption}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * 複合形ラボの1アイテム（SHAPE_LAB_ITEMS）をわかりやすく整形
+ */
+function formatShapeLabItem(shape) {
+  const handJa = shape.tiles ? handToJapaneseString(parseHandString(shape.tiles).tiles) : '';
+  const draws = (shape.goodDraws || [])
+    .map((gd) => {
+      const parsed = parseHandString(gd.tile);
+      const lbl = parsed.ids.length > 0 ? tileToShortLabel(parsed.ids[0]) : gd.tile;
+      return `・**${lbl}** を引くと：${gd.result}`;
+    })
+    .join('\n');
+  return [
+    `**【複合形＆変化ラボ】${shape.name}**（${shape.category}）`,
+    handJa ? `形：${handJa}（${shape.tiles}）` : '',
+    '',
+    shape.summary,
+    '',
+    '**有効なツモと変化パターン**',
+    draws,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * 座学・役・点数タブ専用の無料内蔵回答エンジン
+ */
+function answerStudyLocalQuestion(question, study, context = {}) {
+  const q = (question || '').trim();
+
+  // 挨拶・お礼
+  if (/^(ありがとう|なるほど|わかった|分かった|了解|おけ|ok|OK|すごい|たしかに)/.test(q)) {
+    return `どういたしまして！現在開いている「**${study.subLabel || study.chapterTitle}**」について、気になる用語やステップがあれば何でも聞いてください。`;
+  }
+
+  // 0. 牌効率マスター道場（または道場に関する質問全般）
+  const lessons = study.lessons || [];
+  const allShapes = study.allShapes || [];
+
+  // 0-1. 「STEP 1」〜「STEP 7」の明示指定
+  const stepMatch = q.match(/(?:STEP|step|ステップ|第)\s*([1-7１-７])|([1-7１-７])(?:番目|つ目|ステップ)/);
+  if (stepMatch && lessons.length > 0) {
+    const rawNum = stepMatch[1] || stepMatch[2];
+    const idx = Number(rawNum.replace(/[１-７]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))) - 1;
+    if (lessons[idx]) {
+      return formatEfficiencyLesson(lessons[idx]);
+    }
+  }
+
+  // 0-2. 特定の複合形名に対する詳細解説（ラボ表示中や複合形への質問）
+  const shapeMatchers = [
+    { id: 'nakabukure', re: /中ぶくれ|なかぶくれ|4556/ },
+    { id: 'yonren', re: /4連形|四連形|よんれん|3456/ },
+    { id: 'aryanmen', re: /亜両面|ありゃんめん|4566/ },
+    { id: 'ryankan', re: /リャンカン|りゃんかん|両嵌|357/ },
+    { id: 'sanmenchan', re: /5枚連続|五枚連続|3面張|三面張|34567/ },
+    { id: 'ankoryanmen', re: /暗刻.*両面|アンコ両面|あんこりゃんめん|45666/ },
+    { id: 'nidouke', re: /二度受け|にどうけ|2356/ },
+  ];
+  if (study.chapterId === 'efficiency' && allShapes.length > 0) {
+    // 複合形ラボ表示中で「この形」「今の形」「どの牌」「変化」「コツ」など現在選択中の形への質問
+    if (study.dojoTab === 'shapelab' && study.activeShape) {
+      const explicitShape = shapeMatchers.find((sm) => sm.re.test(q));
+      if (explicitShape) {
+        const hit = allShapes.find((s) => s.id === explicitShape.id);
+        if (hit) return formatShapeLabItem(hit);
+      }
+      if (/(一覧|全部|まとめ|7つ|6パターン|他の|違い|比較)/.test(q)) {
+        const list = allShapes
+          .map((s, i) => `${i + 1}. **${s.name}**［${s.category}］：${s.summary}`)
+          .join('\n');
+        return `**【複合形＆変化ラボ：全${allShapes.length}パターンまとめ】**\n\n${list}\n\n気になる形があれば「中ぶくれ形を詳しく」「4連形とは？」のように聞いてみてください！`;
+      }
+      if (/(この形|今の|ポイント|変化|どの牌|引く|ツモ|コツ|壊さない|実戦|解説|教えて|わかりやすく|簡単に)/.test(q)) {
+        return formatShapeLabItem(study.activeShape);
+      }
+    }
+
+    // 有効牌カウントドリル表示中の質問
+    if (study.dojoTab === 'drill' && study.activeDrill) {
+      const ad = study.activeDrill;
+      const d = ad.drill;
+      const uke = ad.ukeire;
+      const ukeList = uke ? formatUkeireSummary(uke.ukeireTiles, 14) : '';
+
+      // 答えを見ずにヒントを求める質問（未回答のとき）
+      if (/(ヒント|答え.*見ず|ネタバレ|考え方|コツ)/.test(q) && ad.selected === null) {
+        const handJa = ad.handJa || handToJapaneseString(parseHandString(d.hand13).tiles);
+        return [
+          `**【有効牌カウントドリル 第${ad.index + 1}問のヒント】${d.title}**`,
+          `手牌（13枚）：${handJa}`,
+          '',
+          '数える手順のコツ：',
+          '① まず **すでに完成している面子（3枚組）** と **雀頭（対子）** を脇に避けて残りのパーツだけを見ます',
+          '② 残ったターツごとに「何が入ればシャンテンが進むか」を書き出します（両面は2種8枚、カンチャンは1種4枚）',
+          '③ **同じ牌が2つのターツで重複（二度受け）していないか**、また **自分の手牌ですでに使っている枚数** を引き忘れていないかチェックしましょう！',
+          '',
+          '※答えと全有効牌一覧を知りたいときは「答えを教えて」「有効牌を解説して」と聞いてください。',
+        ].join('\n');
+      }
+
+      if (/(数え方|有効牌|受け入れ|答え|正解|解説|何枚|ブロック|分解|この問題|今の問題|教えて|わかりやすく|簡単に|どう)/.test(q)) {
+        const handJa = ad.handJa || handToJapaneseString(parseHandString(d.hand13).tiles);
+        const answerText = d.options[d.answerIdx];
+        return [
+          `**【有効牌カウントドリル 第${ad.index + 1}問 解説】${d.title}**`,
+          `手牌（13枚）：${handJa}（${d.hand13}）`,
+          '',
+          `正解：**${answerText}**（数理検算：${uke ? `${uke.ukeireKinds}種 ${uke.ukeireCount}枚` : answerText}）`,
+          `解説：${d.explanation}`,
+          ukeList ? `\n有効牌の内訳：${ukeList}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      }
+    }
+  }
+
+  // 0-3. 牌効率マスター道場（7ステップ講座のトピック自動マッチ）
+  if (lessons.length > 0) {
+    const lessonMatchers = [
+      { idx: 0, re: /5ブロック|５ブロック|五ブロック|6ブロック|６ブロック|ターツオーバー|ブロック不足|ブロック理論|ブロック数/ },
+      { idx: 1, re: /孤立牌|浮き牌|3・7|3と7|３・７|３と７|なぜ3|なんで3|1・9|端牌|オタ風|切る順番/ },
+      { idx: 2, re: /二度受け|にどうけ|ターツの強さ|ターツ比較|カンチャン.*ペンチャン|両面.*カンチャン/ },
+      { idx: 3, re: /複合形|6パターン|中ぶくれ|4連形|四連形|亜両面|リャンカン|アンコ両面|5枚連続|3面張/ },
+      { idx: 4, re: /完全イーシャンテン|完全1シャンテン|ヘッドレス|くっつき|3大最強|イーシャンテン.*最強/ },
+      { idx: 5, re: /良形率|受け入れ枚数|待ちの質|どっちが大事|枚数.*良形|良形.*枚数/ },
+      { idx: 6, re: /ドラ.*バランス|手役.*牌効率|黄金比|ドラ.*残す|遠い役|三色.*受け入れ/ },
+    ];
+
+    // 明確に複合形単体の名前を聞いた場合は、7ステップより詳しい複合形ラボの詳細を返す
+    if (allShapes.length > 0 && !/(6パターン|まとめ|一覧|ステップ|STEP)/.test(q)) {
+      const explicitShape = shapeMatchers.find((sm) => sm.re.test(q));
+      if (explicitShape && !/(とは|ってなに|って何)$/.test(q)) {
+        const hit = allShapes.find((s) => s.id === explicitShape.id);
+        if (hit) return formatShapeLabItem(hit);
+      }
+    }
+
+    for (const lm of lessonMatchers) {
+      if (lm.re.test(q) && lessons[lm.idx]) {
+        return formatEfficiencyLesson(lessons[lm.idx]);
+      }
+    }
+
+    if (
+      study.chapterId === 'efficiency' &&
+      /(牌効率マスター道場|道場|全体|まとめ|一覧|概要|何から|進め方|おすすめ|勉強法|このページ|教えて|わかりやすく|簡単に|要点|ポイント)/.test(q)
+    ) {
+      const roadmap = lessons.map((ls) => `・**${ls.step}**：${ls.title}（${ls.keyRule}）`).join('\n');
+      return [
+        '**【牌効率マスター道場 全体ガイド】**',
+        '',
+        'この道場は **① 7ステップ講座 → ② 複合形＆変化ラボ → ③ 有効牌カウントドリル（6問）** の順で進めると効率よく定着します。',
+        '',
+        '**7ステップ講座の要点一覧**',
+        roadmap,
+        '',
+        '気になる項目があれば「STEP 2を詳しく」「二度受けの罠を教えて」「中ぶくれ形とは？」のように聞いてください！',
+      ].join('\n');
+    }
+  }
+
+  // 1. 「2. 麻雀が『強い』とは？」章
+  if (study.chapterId === 'essence' && study.sections?.length > 0) {
+    if (/(スタッツ|和了率|放銃率|目安|何%|数値)/.test(q)) {
+      return '**【強者のスタッツ目安（4人麻雀）】**\n\n・**和了率**：21〜24%\n・**放銃率**：11〜13%\n・**健康診断ライン**：「和了率 − 放銃率 ≧ 10%」\n\nアガリを増やすだけでなく、放銃を11〜13%台に抑える守備力との両立が強者の共通点です。';
+    }
+    if (/(5大能力|五大能力|必要な力|スキル|何が大事|まとめ|ポイント|教えて|わかりやすく|簡単に|このページ|強い|本質|期待値)/.test(q)) {
+      const secLines = study.sections
+        .map((s) => {
+          const body = (s.body || []).join('\n');
+          const bullets = (s.bullets || []).map((b) => `・${b}`).join('\n');
+          const callout = s.callout ? `\n**${s.callout.title}**：${s.callout.text}` : '';
+          return `**${s.heading}**\n${[body, bullets, callout].filter(Boolean).join('\n')}`;
+        })
+        .join('\n\n');
+      return `**【座学：${study.chapterTitle}】**\n\n${secLines}`;
+    }
+  }
+
+  // 2. 「3. 役一覧」章
+  if (study.chapterId === 'yaku' && study.allYaku?.length > 0) {
+    // 特定の役名が質問に含まれていれば詳細を返す
+    for (const y of study.allYaku) {
+      const baseName = y.name.replace(/（.*?）/g, '');
+      const kanaMatch = y.name.match(/（(.+?)）/);
+      const kana = kanaMatch ? kanaMatch[1] : '';
+      if ((baseName && q.includes(baseName)) || (kana && q.includes(kana))) {
+        const handJa = y.example ? handToJapaneseString(parseHandString(y.example).tiles) : '';
+        return [
+          `**【役解説】${y.name}**（${y.han}／${y.naki}）`,
+          `実戦頻度：${y.freq} ／ 分類：${y.tier}`,
+          '',
+          y.desc,
+          handJa ? `\n完成例：${handJa}（${y.example}）` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      }
+    }
+    if (/(必須4役|まず覚え|最初|おすすめ|初心者|よく出る|頻出|まとめ|一覧|ポイント|教えて|わかりやすく|簡単に)/.test(q)) {
+      const must4 = study.allYaku.filter((y) => y.tier === '必須4役');
+      const list = must4.map((y) => `・**${y.name}**（${y.han}・${y.naki}）：${y.desc}`).join('\n');
+      return [
+        '**【まず覚えるべき必須4役】**',
+        '実戦の8割以上はこの4役（＋ツモ・七対子・混一色）で決まります。',
+        '',
+        list,
+        '',
+        '特定の役について詳しく知りたいときは「平和とは？」「混一色の条件は？」のように聞いてください！',
+      ].join('\n');
+    }
+    if (/(鳴き|副露|鳴いて)/.test(q)) {
+      const openOk = study.allYaku.filter((y) => !y.naki.includes('門前限定'));
+      const list = openOk.slice(0, 10).map((y) => `・**${y.name}**（${y.han}・${y.naki}）`).join('\n');
+      return `**【鳴いても成立する主な役】**\n\n${list}\n\n※「食い下がり」がある役（三色・一通・混一色・チャンタ等）は、鳴くと門前より1翻下がります。`;
+    }
+  }
+
+  // 3. 「4. 点数計算＆早見表・クイズ」章
+  if (study.chapterId === 'scoring' && study.scoring) {
+    const sc = study.scoring;
+    if (/(クイズ|この問題|今の問題|答え|正解|ヒント)/.test(q) && sc.activeQuiz) {
+      const qz = sc.activeQuiz;
+      const handJa = handToJapaneseString(parseHandString(qz.hand).tiles);
+      if (/(ヒント|答え.*見ず)/.test(q) && sc.quizSelected === null) {
+        return [
+          `**【点数計算クイズ 第${sc.quizIndex + 1}問のヒント】**`,
+          `問題：${qz.question}`,
+          `手牌：${handJa}`,
+          '',
+          'ヒント：① まず役とドラを数えて「翻数」を確定させましょう（5翻以上なら符計算不要で満貫〜）。',
+          '② 4翻以下なら「20符（平和ツモ）・25符（七対子）・30符（標準）・40符（門前ロン＋暗刻/愚形）」のどれに当てはまるか確認しましょう！',
+        ].join('\n');
+      }
+      return [
+        `**【点数計算クイズ 第${sc.quizIndex + 1}問 解説】**`,
+        `問題：${qz.question}`,
+        `手牌：${handJa}`,
+        `正解：**${qz.options[qz.answerIdx]}**`,
+        `解説：${qz.explanation}`,
+      ].join('\n');
+    }
+    if (/(符|20符|25符|30符|40符|覚え方|コツ|計算機|今の設定|早見表|ポイント|教えて|わかりやすく|簡単に)/.test(q)) {
+      const calcLine = sc.invalidComboReason
+        ? `現在の計算機設定（${sc.calcDealer ? '親' : '子'}・${sc.calcTsumo ? 'ツモ' : 'ロン'}・${sc.calcHan}翻${sc.calcFu}符）：ルール上存在しない組み合わせ（${sc.invalidComboReason}）`
+        : `現在の計算機設定（${sc.calcDealer ? '親' : '子'}・${sc.calcTsumo ? 'ツモ' : 'ロン'}・${sc.calcHan}翻${sc.calcHan >= 5 ? '' : `${sc.calcFu}符`}）：**${sc.calcResult?.text || '-'}**（合計 ${sc.calcResult?.total?.toLocaleString() || '-'}点）`;
+      return [
+        '**【点数計算の最短マスター法：よく出る4つの符】**',
+        '・**20符**：平和ツモ専用（例：子3翻20符＝700/1,300）',
+        '・**25符**：七対子専用（子ロン：1,600 → 3,200 → 6,400）',
+        '・**30符**：最も標準的（子ロン：1,000 → 2,000 → 3,900 → 7,700）',
+        '・**40符**：門前ロンで暗刻やカンチャン/単騎が1つでもある形（子ロン：1,300 → 2,600 → 5,200 → 満貫8,000）',
+        '※5翻以上は符計算不要（満貫8,000 / 跳満12,000 / 倍満16,000 / 三倍満24,000 / 役満32,000、親は1.5倍）',
+        '',
+        calcLine,
+      ].join('\n');
+    }
+  }
+
+  // 4. 「5. 守備（ベタオリ）＆押し引き入門」章
+  if (study.chapterId === 'defense' && study.sections?.length > 0) {
+    if (/(安全度|ランキング|順位|ベタオリ|押し引き|3原則|三原則|基本|基準|ポイント|教えて|わかりやすく|簡単に|このページ)/.test(q)) {
+      const secLines = study.sections
+        .map((s) => {
+          const bullets = (s.bullets || []).map((b) => `・${b}`).join('\n');
+          const callout = s.callout ? `**${s.callout.title}**\n${s.callout.text}` : '';
+          return `**${s.heading}**\n${[bullets, callout].filter(Boolean).join('\n')}`;
+        })
+        .join('\n\n');
+      return `**【座学：${study.chapterTitle}】**\n\n${secLines}`;
+    }
+  }
+
+  // 5. 麻雀用語辞典へフォールバック
+  const glossaryAnswer = answerGlossaryQuestion(q, context);
+  if (glossaryAnswer) {
+    return glossaryAnswer;
+  }
+
+  // 6. 座学コーナー用の誠実な案内（一人麻雀の話は一切出さない）
+  const examples =
+    study.chapterId === 'efficiency'
+      ? [
+          '・「**牌効率マスター道場のまとめを教えて**」「**STEP 2を詳しく**」',
+          '・「**なぜ3・7の孤立牌が最強なの？**」「**二度受けの罠とは？**」',
+          '・「**中ぶくれ形の変化は？**」「**このドリルの数え方を教えて**」',
+        ]
+      : [
+          '・「**このページのポイントを教えて**」',
+          '・「**必須4役を教えて**」「**30符と40符の違いは？**」「**筋とは？**」',
+        ];
+
+  return [
+    `現在「**${study.subLabel || study.chapterTitle}**」を表示中ですが、**内蔵解説モード（APIキーなし）**では「${q}」にうまく答えられませんでした。`,
+    '',
+    '内蔵モードでは以下のような聞き方に対応しています：',
+    ...examples,
+    '',
+    '※どんな言葉でも自由に質問したい場合は、右上の **「設定」** から Google AI Studio の **無料APIキー（課金不要）** を入れるか、右上の **「内容コピー」** を押して普段の Gemini に貼り付けて質問できます。',
+  ].join('\n');
+}
+
+/**
+ * 完全無料の内蔵会話コーチ（座学・用語辞典・文脈・直前打牌・2牌比較・自然な日本語質問に対応）
  */
 export function answerLocalQuestion(question, analysis, chosenDiscardId = null, context = {}) {
   const q = (question || '').trim();
   const lastDiscard = context.lastDiscard || null; // { turn, tileId, analysis, context }
   const m4 = context.match4;
 
-  // 0. よくあるルール質問・麻雀用語辞典を最優先で回答
+  // 0. よくあるルール質問を最優先で回答
   const ruleAnswer = answerRuleQuestion(q);
   if (ruleAnswer) {
     return ruleAnswer;
   }
+
+  // 0.5 座学・役・点数タブ表示中は座学専用コンテキストで回答（一人麻雀などの他タブに引っ張られない）
+  if (context.study) {
+    return answerStudyLocalQuestion(q, context.study, context);
+  }
+
+  // 0.8 麻雀用語辞典
   const glossaryAnswer = answerGlossaryQuestion(q, context);
   if (glossaryAnswer) {
     return glossaryAnswer;
@@ -1436,9 +1770,130 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 }
 
 /**
+ * 座学コーナー表示中のシステムコンテキスト文字列を生成（Gemini API & ワンクリックコピー共通）
+ */
+function buildStudyContextText(study) {
+  const lines = [
+    '【現在の表示画面：座学・役・点数タブ】',
+    '※ユーザーは現在「一人麻雀」や「4人対局」ではなく、座学コーナーを閲覧中です。別タブの手牌ではなく、以下の現在表示中の教材データに基づいて回答してください。',
+    `- 現在の章: ${study.chapterTitle}（${study.chapterBadge || ''}）`,
+    `- 表示中のセクション: ${study.subLabel || study.chapterTitle}`,
+    `- 章の概要: ${study.chapterSummary || ''}`,
+  ];
+
+  if (study.chapterId === 'efficiency') {
+    const dojoTabName =
+      study.dojoTab === 'lessons'
+        ? '7ステップ講座'
+        : study.dojoTab === 'shapelab'
+        ? '複合形＆変化ラボ'
+        : '有効牌カウントドリル';
+    lines.push(`- 牌効率マスター道場の選択中サブタブ: ${dojoTabName}`);
+
+    if (study.dojoTab === 'shapelab' && study.activeShape) {
+      const sh = study.activeShape;
+      lines.push('');
+      lines.push(`【現在表示中の複合形：${sh.name}（${sh.category}）】`);
+      lines.push(`- 牌姿: ${handToJapaneseString(parseHandString(sh.tiles).tiles)}（${sh.tiles}）`);
+      lines.push(`- 解説: ${sh.summary}`);
+      lines.push('- 有効なツモと変化パターン:');
+      for (const gd of sh.goodDraws || []) {
+        const parsed = parseHandString(gd.tile);
+        const lbl = parsed.ids.length > 0 ? tileToShortLabel(parsed.ids[0]) : gd.tile;
+        lines.push(`  ・${lbl}: ${gd.result}`);
+      }
+      if (study.allShapes?.length > 0) {
+        lines.push(`- ラボ収録の全複合形: ${study.allShapes.map((s) => s.name).join(' / ')}`);
+      }
+    }
+
+    if (study.dojoTab === 'drill' && study.activeDrill) {
+      const ad = study.activeDrill;
+      const d = ad.drill;
+      const uke = ad.ukeire;
+      lines.push('');
+      lines.push(`【現在表示中の有効牌カウントドリル（第${ad.index + 1}/${ad.total}問）：${d.title}】`);
+      lines.push(`- 13枚の手牌: ${ad.handJa || handToJapaneseString(parseHandString(d.hand13).tiles)}（${d.hand13}）`);
+      lines.push(`- 問題文: ${d.question}`);
+      lines.push(`- 選択肢: ${d.options.map((o, i) => `${i + 1}.${o}`).join(' / ')}`);
+      lines.push(
+        `- ユーザーの回答状況: ${
+          ad.selected === null
+            ? '未回答（※ヒントを求められた場合は答えを直接バラさず考え方を中心に案内）'
+            : `回答済み（選択: ${ad.selected + 1}.${d.options[ad.selected]} / ${ad.selected === d.answerIdx ? '正解' : '不正解'}）`
+        }`
+      );
+      lines.push(`- 正解: ${d.options[d.answerIdx]}`);
+      lines.push(`- 公式解説: ${d.explanation}`);
+      if (uke) {
+        lines.push(`- 数理エンジン厳密計算: ${SHANTEN_LABEL(uke.shanten)} / 有効牌 ${uke.ukeireKinds}種${uke.ukeireCount}枚（${formatUkeireSummary(uke.ukeireTiles, 14)}）`);
+      }
+    }
+
+    if (study.lessons?.length > 0) {
+      lines.push('');
+      lines.push('【牌効率マスター道場 7ステップ講座の全内容】');
+      for (const ls of study.lessons) {
+        lines.push(`■ ${ls.step}: ${ls.title}`);
+        lines.push(`  鉄則: ${ls.keyRule}`);
+        for (const pt of ls.points || []) lines.push(`  - ${pt}`);
+        if (ls.exampleHand) {
+          lines.push(`  例牌: ${ls.exampleHand}（${ls.exampleCaption || ''}）`);
+        }
+      }
+    }
+  } else if (study.chapterId === 'yaku') {
+    lines.push(`- 現在のフィルタ: ${study.yakuFilter || 'すべて'}`);
+    lines.push('');
+    lines.push('【表示中の役一覧】');
+    for (const y of study.yakuList || []) {
+      lines.push(`- ${y.name} [${y.han} / ${y.naki} / 頻度${y.freq}]: ${y.desc}`);
+    }
+  } else if (study.chapterId === 'scoring' && study.scoring) {
+    const sc = study.scoring;
+    lines.push('');
+    lines.push('【現在の点数計算機の設定】');
+    lines.push(
+      `- 設定: ${sc.calcDealer ? '親' : '子'}・${sc.calcTsumo ? 'ツモ' : 'ロン'}・${sc.calcHan}翻 ${sc.calcFu}符`
+    );
+    lines.push(
+      `- 計算結果: ${
+        sc.invalidComboReason
+          ? `ルール上存在しない組み合わせ（${sc.invalidComboReason}）`
+          : `${sc.calcResult?.text || '-'}（合計 ${sc.calcResult?.total?.toLocaleString() || '-'}点${sc.calcResult?.limitName ? ` / ${sc.calcResult.limitName}` : ''}）`
+      }`
+    );
+    if (sc.activeQuiz) {
+      const qz = sc.activeQuiz;
+      lines.push('');
+      lines.push(`【現在表示中の点数計算クイズ（第${sc.quizIndex + 1}/${sc.quizTotal}問）】`);
+      lines.push(`- 手牌: ${handToJapaneseString(parseHandString(qz.hand).tiles)}（${qz.hand}）`);
+      lines.push(`- 問題: ${qz.question}`);
+      lines.push(`- 選択肢: ${qz.options.map((o, i) => `${i + 1}.${o}`).join(' / ')}`);
+      lines.push(`- 回答状況: ${sc.quizSelected === null ? '未回答' : `選択済み（${sc.quizSelected === qz.answerIdx ? '正解' : '不正解'}）`}`);
+      lines.push(`- 正解と解説: ${qz.options[qz.answerIdx]} — ${qz.explanation}`);
+    }
+  } else if (study.sections?.length > 0) {
+    lines.push('');
+    lines.push('【現在表示中の章の教材内容】');
+    for (const sec of study.sections) {
+      lines.push(`■ ${sec.heading}`);
+      for (const p of sec.body || []) lines.push(`  ${p}`);
+      for (const b of sec.bullets || []) lines.push(`  - ${b}`);
+      if (sec.callout) lines.push(`  [${sec.callout.title}] ${sec.callout.text}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
  * 局面データをシステムコンテキスト文字列に整形（Gemini API & ワンクリックコピー共通）
  */
 export function buildSituationContextText(analysis, chosenDiscardId = null, context = {}) {
+  if (context.study) {
+    return buildStudyContextText(context.study);
+  }
   const handTiles = context.handTiles || [];
   const handMpsz = handToString(handTiles);
   const handJa = handToJapaneseString(handTiles);
@@ -1548,6 +2003,19 @@ ${topListText}`;
 
 export function buildGeminiPrompt(userQuestion, analysis, chosenDiscardId = null, context = {}) {
   const ctxText = buildSituationContextText(analysis, chosenDiscardId, context);
+  if (context.study) {
+    const q =
+      userQuestion && userQuestion.trim()
+        ? userQuestion.trim()
+        : `現在開いている「${context.study.subLabel || context.study.chapterTitle}」について、初心者にも分かりやすくポイントを教えてください。`;
+    return `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した優しい麻雀コーチです。
+現在私はアプリの「座学・役・点数」タブで以下の教材を学習しています。この内容をもとに、分かりやすく自然な会話口調で教えてください。
+
+${ctxText}
+
+【私からの質問】
+${q}`;
+  }
   const q =
     userQuestion && userQuestion.trim()
       ? userQuestion.trim()
@@ -1579,10 +2047,17 @@ export async function askGeminiApi({
     throw new Error('APIキーが設定されていません');
   }
 
+  const isStudyContext = typeof systemContext === 'string' && systemContext.includes('【現在の表示画面：座学・役・点数タブ】');
   const systemInstruction = {
     parts: [
       {
-        text: `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した親しみやすい麻雀コーチです。
+        text: isStudyContext
+          ? `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き・点数計算）に精通した親しみやすい麻雀コーチです。
+ユーザーは現在「座学・役・点数」タブで教材を学習中です。一人麻雀や他タブの手牌ではなく、以下の「現在表示中の座学コンテンツ」を根拠として、質問の意図に寄り添った自然な会話口調で簡潔かつ的確に答えてください。
+※有効牌カウントドリル等の数理計算結果が記載されている場合は、その厳密計算データを正として参照してください。
+
+${systemContext}`
+          : `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した親しみやすい麻雀コーチです。
 ユーザーからの質問には、テンプレートを繰り返すのではなく、質問の意図に寄り添った自然な会話口調で簡潔かつ的確に答えてください。
 以下の「厳密計算による局面データ」を必ず事実の根拠として参照し、枚数やシャンテン数を自分で暗算して間違えないようにしてください。
 
