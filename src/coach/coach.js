@@ -912,7 +912,8 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
         const recLabel = tileToShortLabel(pf.recommendedDiscard);
         const recSafe = prevM4.safetyMap?.get(pf.recommendedDiscard);
         const cutLabel = tileToShortLabel(lastDiscard.tileId);
-        if (safeInfo && (safeInfo.score >= 70 || lastDiscard.tileId === pf.recommendedDiscard)) {
+        const recScore = recSafe ? recSafe.score : 0;
+        if (safeInfo && (safeInfo.score >= 70 || lastDiscard.tileId === pf.recommendedDiscard || safeInfo.score >= recScore)) {
           return [
             `**1つ前の打牌評価（${lastDiscard.turn}巡目：${cutLabel}切り）— 好守備 ◎**`,
             '',
@@ -957,11 +958,19 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
     let prefix = '';
 
     const inCurrent = (id) => targetAnalysis && targetAnalysis.candidates.some((c) => c.discard === id);
+    const isCurrentForbiddenOrOpen = (id) => {
+      const inHand = (context.handTiles || []).some((t) => (typeof t === 'number' ? t : t.id) === id);
+      const isForbidden = Boolean(inHand && m4?.forbiddenDiscardIds?.has(id));
+      const isOpenTile = Boolean(
+        m4?.openMelds?.some((om) => (om.tiles || []).some((t) => (typeof t === 'number' ? t : t.id) === id))
+      );
+      return isForbidden || isOpenTile;
+    };
     const inPrev = (id) =>
       lastDiscard && lastDiscard.analysis && lastDiscard.analysis.candidates.some((c) => c.discard === id);
 
-    // 質問された牌が今の手牌になく、直前に切った局面にあるなら自動でそちらを参照！
-    if (!inCurrent(mentionedTiles[0]) && inPrev(mentionedTiles[0])) {
+    // 質問された牌が今の手牌になく（食い替え禁止・副露牌でもなく）、直前に切った局面にあるなら自動でそちらを参照！
+    if (!inCurrent(mentionedTiles[0]) && !isCurrentForbiddenOrOpen(mentionedTiles[0]) && inPrev(mentionedTiles[0])) {
       targetAnalysis = lastDiscard.analysis;
       targetContext = lastDiscard.context || context;
       prefix = `**直前の ${lastDiscard.turn}巡目の局面**について回答します。\n\n`;
@@ -1637,10 +1646,11 @@ export function generateOnePointAdvice(analysis, context = {}) {
 
   if (best.shanten === 1) {
     const gwText = best.goodWaitRate !== null ? `・次巡良形率約${Math.round(best.goodWaitRate * 100)}%` : '';
+    const shapeWord = best.ukeireCount >= 14 ? '広い1シャンテン' : '1シャンテン維持';
     return {
       tag: '1シャンテン勝負所',
       tone: 'good',
-      title: `${bestLabel}切りで広い1シャンテン（有効牌${best.ukeireKinds}種${best.ukeireCount}枚${gwText}）`,
+      title: `${bestLabel}切りで${shapeWord}（有効牌${best.ukeireKinds}種${best.ukeireCount}枚${gwText}）`,
       body: `${openNote}1シャンテンは「受け入れ枚数」と「最終形が両面になる確率（良形率）」の両立が最も重要な局面です。${
         best.yakuPotential.length > 0 ? `見込める要素：${best.yakuPotential.join('・')}。` : ''
       }${kuikaeNote}`,
@@ -1680,11 +1690,12 @@ export function generateOnePointAdvice(analysis, context = {}) {
   }
 
   // ちょうど5ブロック適正
+  const isIsoBest = blk.isolated.includes(best.discard);
   return {
     tag: '5ブロック適正',
     tone: 'info',
     title: `きれいな5ブロック — 余剰牌の ${bestLabel}切り（有効牌${best.ukeireCount}枚）`,
-    body: `${openNote}手牌が理想の5ブロックに整っています。孤立した余剰牌の${bestLabel}を払って受け入れを最大化しましょう。${
+    body: `${openNote}手牌が理想の5ブロックに整っています。${isIsoBest ? '孤立した' : ''}余剰牌の${bestLabel}を払って受け入れを最大化しましょう。${
       best.yakuPotential.length > 0 ? `狙える要素：${best.yakuPotential.join('・')}。` : ''
     }${kuikaeNote}`,
     askPrompt: `5ブロックで見ると、なぜ${bestLabel}が余剰牌なのですか？`,

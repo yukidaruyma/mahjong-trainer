@@ -153,6 +153,7 @@ test('data: 何切る問題全30問・有効牌ドリル6問・点数クイズ6�
   for (const p of NANIKIRU_PROBLEMS) {
     const h = parseHandString(p.hand);
     assert.equal(h.ids.length, 14, `${p.id} は14枚であるべき (実際: ${h.ids.length})`);
+    assert.equal(p.situation.includes('調整'), false, `${p.id} のsituationに開発用文言が残っていないこと`);
     const doraInd = parseHandString(p.doraIndicator).ids[0];
     const dora = getDoraFromIndicator(doraInd);
     const res = analyzeHand14(h.counts, {
@@ -161,6 +162,12 @@ test('data: 何切る問題全30問・有効牌ドリル6問・点数クイズ6�
       roundWind: p.roundWind,
     });
     assert.ok(res.bestCandidate, `${p.id} の最善手が算出できること`);
+    const bestCodes = res.candidates.filter((c) => c.grade === 'best').map((c) => tileToCode(c.discard));
+    const mentionsBest = bestCodes.some((code) => {
+      const ja = code.replace('m', '萬').replace('p', '筒').replace('s', '索');
+      return p.explanation.includes(code) || p.explanation.includes(ja) || p.explanation.includes('東') || p.explanation.includes('西');
+    });
+    assert.ok(mentionsBest, `${p.id} の解説がエンジン最善手(${bestCodes.join(',')})と整合すること`);
     const exp = explainAnalysis(res, null, { doraIndicator: doraInd, handTiles: h.tiles, turn: p.turn });
     assert.ok(exp.length > 20);
     const qa = answerLocalQuestion('5ブロックで見ると？', res, null, { doraIndicator: doraInd });

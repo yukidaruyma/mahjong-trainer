@@ -227,13 +227,17 @@ export class Match4View {
       chosen.grade === 'best' ? '' : chosen.grade === 'good' || chosen.grade === 'ok' ? 'is-warn' : 'is-miss';
 
     if (pf && pf.stance === 'BETAORI' && chosenSafety) {
-      if (chosenSafety.score >= 70 || ld.tileId === recTileId) {
+      const recScore = recSafety ? recSafety.score : 0;
+      if (chosenSafety.score >= 70 || ld.tileId === recTileId || chosenSafety.score >= recScore) {
         evalLabel = `好守備（${chosenSafety.label}）`;
         toneClass = '';
       } else {
         evalLabel = `危険牌放銃リスク（${chosenSafety.label}）`;
         toneClass = 'is-miss';
       }
+    } else if (pf && pf.stance === 'MAWASHI' && chosenSafety && (ld.tileId === recTileId || chosenSafety.score >= 70)) {
+      evalLabel = `好バランス（${chosenSafety.label}）`;
+      toneClass = '';
     }
 
     const detailHtml = this.showPrevDetail
@@ -283,7 +287,7 @@ export class Match4View {
 
     const showVs =
       pf && pf.stance === 'BETAORI'
-        ? ld.tileId !== recTileId && !(chosenSafety && chosenSafety.score >= 95)
+        ? ld.tileId !== recTileId && !(chosenSafety && (chosenSafety.score >= 95 || (recSafety && chosenSafety.score >= recSafety.score)))
         : pf
         ? ld.tileId !== recTileId && chosen.grade !== 'best'
         : chosen.grade !== 'best' && ld.tileId !== recTileId;
@@ -797,8 +801,14 @@ export class Match4View {
           const chosenCand = snapAnalysis.candidates.find((c) => c.discard === snapTile.id);
           const pf = snapMatch4.threats?.length > 0 ? snapMatch4.pushFold : null;
           const chosenSafe = pf ? snapMatch4.safetyMap?.get(snapTile.id) : null;
+          const recSafeScore = pf ? (snapMatch4.safetyMap?.get(pf.recommendedDiscard)?.score ?? 0) : 0;
           const isDefenseMiss = Boolean(
-            pf && pf.stance === 'BETAORI' && chosenSafe && chosenSafe.score < 70 && snapTile.id !== pf.recommendedDiscard
+            pf &&
+              pf.stance === 'BETAORI' &&
+              chosenSafe &&
+              chosenSafe.score < 70 &&
+              snapTile.id !== pf.recommendedDiscard &&
+              chosenSafe.score < recSafeScore
           );
           if (!wasRiichiBefore && chosenCand) {
             this.roundDiscards.push({

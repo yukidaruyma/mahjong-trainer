@@ -504,7 +504,8 @@ export class Match4Engine {
       this.matchStats.pushFoldChecks++;
       const pf = this.playerPushFold;
       if (pf.stance === 'BETAORI') {
-        if (safety && (safety.score >= 70 || tile.id === pf.recommendedDiscard)) {
+        const recScore = this.playerSafetyMap.get(pf.recommendedDiscard)?.score ?? 0;
+        if (safety && (safety.score >= 70 || tile.id === pf.recommendedDiscard || safety.score >= recScore)) {
           this.matchStats.pushFoldMatches++;
           this.lastTurnFeedback = {
             type: 'good',

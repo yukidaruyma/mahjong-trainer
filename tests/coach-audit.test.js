@@ -418,6 +418,20 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   }
   const ansDoraLive = answerLocalQuestion('ドラとは？', riichiAna, null, riichiCtx);
   assert.ok(ansDoraLive.includes('2萬'), 'ドラ質問に現在の局の実際のドラ(2萬)が添えられること');
+
+  // 28. 食い替え禁止牌が「前巡の手牌(lastDiscard)」にも含まれていた場合、前巡へ逃げずに現巡の食い替え禁止を答えること
+  const kuikaeWithPrevCtx = {
+    ...kuikaeCtx,
+    lastDiscard: {
+      turn: 6,
+      tileId: 0,
+      analysis: analyzeHand14(parseHandString('136m123p456p789s45m').counts),
+      context: { handTiles: parseHandString('136m123p456p789s45m').tiles, turn: 6 },
+    },
+  };
+  const ansKuikaeWithPrev = answerLocalQuestion('何で6萬はだめなの？', kuikaeAna, null, kuikaeWithPrevCtx);
+  assert.ok(ansKuikaeWithPrev.includes('食い替え禁止'), `前巡に6萬があっても現巡の食い替え禁止を優先して答えるべき: ${ansKuikaeWithPrev}`);
+  assert.equal(ansKuikaeWithPrev.includes('直前の 6巡目'), false);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

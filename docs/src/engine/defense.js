@@ -335,7 +335,17 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
 
   if (riichiThreats.length === 0) {
     // 副露警戒のみ（リーチなし）
-    if (sh <= 1) {
+    if (sh === 0 && (best.ukeireCount === 0 || best.isOpenNoYaku)) {
+      const reasonTag = best.ukeireCount === 0 ? '空テン（残り待ち0枚）' : '役なしテンパイ';
+      stance = bestSafety.score >= 52 ? 'MAWASHI' : 'BETAORI';
+      stanceLabel = bestSafety.score >= 52 ? `安全に待ち変え（${reasonTag}）` : `守備重視（${reasonTag}）`;
+      summary = `相手が仕掛けを進めており、こちらは${reasonTag}のため無理に危険牌を押す価値がありません。${
+        bestSafety.score >= 52
+          ? `${tileToShortLabel(best.discard)}切りで安全に手変わりを待ちましょう。`
+          : `安全度の高い ${tileToShortLabel(safest.id)}（${safest.label}）からリスクを抑えましょう。`
+      }`;
+      recommendedDiscard = bestSafety.score >= 52 ? best.discard : safest.id;
+    } else if (sh <= 1) {
       stance = 'PUSH';
       stanceLabel = '押し有利（対仕掛け）';
       summary = isMenzen
@@ -371,9 +381,10 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
         : `高打点（または親番・安全牌切り）のテンパイのため、期待値的に押して勝負する価値が高い局面です。`;
       recommendedDiscard = best.discard;
     } else if (hasDealerRiichi && doraCount === 0 && bestSafety.score < 35) {
+      const safeWord = safest.score >= 52 ? '安全牌' : '手牌の中で最もマシな牌';
       stance = 'BETAORI';
       stanceLabel = 'ベタオリ推奨（親リーチ対愚形安手）';
-      summary = `親リーチに対してこちらは愚形・安手テンパイで無筋の危険牌を切る必要があります。ここは安全牌（${tileToShortLabel(safest.id)}：${safest.label}）でオリるのが無難です。`;
+      summary = `親リーチに対してこちらは愚形・安手テンパイで無筋の危険牌を切る必要があります。ここは${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）でオリるのが無難です。`;
       recommendedDiscard = safest.id;
     } else {
       stance = 'MAWASHI';
@@ -385,13 +396,14 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     // イーシャンテン
     if (bestSafety.score >= 70) {
       stance = 'MAWASHI';
-      stanceLabel = '安全に押し（好形1シャンテン）';
+      stanceLabel = isGoodWait ? '安全に押し（好形1シャンテン）' : '安全牌切り（1シャンテン維持）';
       summary = `最善の ${tileToShortLabel(best.discard)} は安全度が高め（${bestSafety.label}）なので、リスクを抑えながらテンパイを目指せます。`;
       recommendedDiscard = best.discard;
     } else if (highValue && isGoodWait && turn <= 12 && riichiThreats.length === 1) {
+      const safeWord = safest.score >= 52 ? '安全牌' : '比較的安全な牌';
       stance = 'MAWASHI';
       stanceLabel = '回し打ち・勝負検討';
-      summary = `こちらは高打点の良形イーシャンテン。完全無筋で勝負する手もありますが、安全牌（${tileToShortLabel(safest.id)}：${safest.label}）で形を崩さず回せるか確認しましょう。`;
+      summary = `こちらは高打点の良形イーシャンテン。完全無筋で勝負する手もありますが、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）で形を崩さず回せるか確認しましょう。`;
       recommendedDiscard = bestSafety.score >= 35 ? best.discard : safest.id;
     } else {
       stance = 'BETAORI';
