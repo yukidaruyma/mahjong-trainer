@@ -870,6 +870,47 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   // 61. スート省略の赤5質問（「赤5と普通の5はどっちを切るべき？」）に的確回答すること
   const ansRed5Generic = answerLocalQuestion('赤5と普通の5はどっちを切るべき？', penchanAna, null, { handTiles: penchanHand.tiles });
   assert.ok(ansRed5Generic.includes('通常の5') && ansRed5Generic.includes('赤5'), `スート省略の赤5質問に回答すべき: ${ansRed5Generic}`);
+
+  // 62. 安全牌回し打ち（MAWASHI）局面で「1萬と2萬どっち？」「1萬はどう？」「1つ前の1萬切り評価」がすべて現物1萬回し打ちで一貫すること
+  const mawashiCtx = {
+    handTiles: penchanHand.tiles,
+    doraIndicator: 21,
+    turn: 9,
+    seatWind: 28,
+    roundWind: 27,
+    match4: {
+      phase: 'player_turn',
+      roundTitle: '東1局',
+      wallRemaining: 32,
+      scores: [25000, 25000, 25000, 25000],
+      playerNames: ['あなた', '下家', '対面', '上家'],
+      riichiFlags: [false, false, false, true],
+      meldCounts: [0, 0, 0, 0],
+      openMelds: [],
+      threats: [oppMawashi],
+      safetyMap: mawashiMap,
+      pushFold: pfMawashi,
+      riichiAdvice: null,
+      pendingClaim: null,
+      canTsumo: false,
+    },
+  };
+  const ansMawashiCompare = answerLocalQuestion('1萬と2萬のどちらから切るべき？', penchanAna, null, mawashiCtx);
+  assert.ok(ansMawashiCompare.includes('1萬切り') && ansMawashiCompare.includes('回し打ち'), `MAWASHI時の2牌比較は現物1萬切りを推奨すべき: ${ansMawashiCompare}`);
+  const ansMawashiSingle = answerLocalQuestion('1萬はどう？', penchanAna, null, mawashiCtx);
+  assert.ok(ansMawashiSingle.includes('最もバランスの良い回し打ち'), `MAWASHI時の1萬単体質問は好回し打ちと回答すべき: ${ansMawashiSingle}`);
+  const ansMawashiPrev = answerLocalQuestion('1つ前の打牌を評価して', normalAna, null, {
+    handTiles: normalHand.tiles,
+    lastDiscard: {
+      turn: 9,
+      tileId: 0, // 1m 現物
+      wasRiichiBefore: false,
+      wastedRedFive: false,
+      analysis: penchanAna,
+      context: mawashiCtx,
+    },
+  });
+  assert.ok(ansMawashiPrev.includes('好回し打ち'), `MAWASHIで推奨の現物1萬を切った直前評価は好回し打ちと称賛すべき: ${ansMawashiPrev}`);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

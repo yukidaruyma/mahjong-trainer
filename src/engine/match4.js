@@ -542,6 +542,30 @@ export class Match4Engine {
             text: `危険牌（${tileToShortLabel(tile.id)}：${safety ? safety.label : '無筋'}）を切りました。ベタオリ推奨局面では ${tileToShortLabel(pf.recommendedDiscard)} が最安全でした。`,
           };
         }
+      } else if (pf.stance === 'MAWASHI') {
+        const recSafeScore = this.playerSafetyMap.get(pf.recommendedDiscard)?.score ?? 0;
+        const isGoodMawashi =
+          tile.id === pf.recommendedDiscard || (safety && safety.score >= 70 && (!chosenCand || !chosenCand.isShantenBack));
+        if (isGoodMawashi) {
+          this.matchStats.pushFoldMatches++;
+          this.lastTurnFeedback = {
+            type: 'good',
+            text: `好回し打ち：${tileToShortLabel(tile.id)}（${safety ? safety.label : '-'} / 有効牌${chosenCand ? chosenCand.ukeireCount : 0}枚）でリスクを抑えつつ維持しました。`,
+          };
+        } else if (safety && safety.score < 45 && recSafeScore >= 70) {
+          this.lastTurnFeedback = {
+            type: 'warn',
+            text: `危険牌押し注意：${tileToShortLabel(tile.id)}（${safety.label}）はリスクが高め。推奨は ${tileToShortLabel(pf.recommendedDiscard)}切りで安全な回し打ちでした。`,
+          };
+        } else {
+          if (chosenCand && (chosenCand.grade === 'best' || chosenCand.grade === 'good')) {
+            this.matchStats.pushFoldMatches++;
+          }
+          this.lastTurnFeedback = {
+            type: chosenCand?.grade === 'best' ? 'good' : 'warn',
+            text: `${pf.stanceLabel}：${tileToShortLabel(tile.id)}切り（安全度：${safety ? safety.label : '-'} / 有効牌${chosenCand ? chosenCand.ukeireCount : 0}枚）`,
+          };
+        }
       } else {
         if (chosenCand && (chosenCand.grade === 'best' || chosenCand.grade === 'good' || (safety && safety.score >= 70))) {
           this.matchStats.pushFoldMatches++;

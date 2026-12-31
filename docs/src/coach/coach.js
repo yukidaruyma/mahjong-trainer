@@ -164,6 +164,7 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
     }
     const isSafeKeepPair =
       isTie &&
+      !(m4 && m4.threats?.length > 0) &&
       targetCand.isSafeKeepTaatsuDrop &&
       refCand.isSafeKeepTaatsuDrop &&
       targetCand.ukeireCount === refCand.ukeireCount &&
@@ -1515,6 +1516,37 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
         ].join('\n');
       }
 
+      // 回し打ち（MAWASHI）推奨局面で推奨の安全牌を切った場合は「好回し打ち」として称賛し、牌効率ロスで批判しない！
+      if (prevM4 && prevM4.threats && prevM4.threats.length > 0 && prevM4.pushFold?.stance === 'MAWASHI') {
+        const pf = prevM4.pushFold;
+        const safeInfo = prevM4.safetyMap?.get(lastDiscard.tileId);
+        const recSafe = prevM4.safetyMap?.get(pf.recommendedDiscard);
+        const cutLabel = tileToShortLabel(lastDiscard.tileId);
+        const recLabel = tileToShortLabel(pf.recommendedDiscard);
+        if (lastDiscard.tileId === pf.recommendedDiscard || (safeInfo && safeInfo.score >= 70 && !prevCand.isShantenBack)) {
+          return [
+            `**1つ前の打牌評価（${lastDiscard.turn}巡目：${cutLabel}切り）— 好回し打ち ◎**`,
+            '',
+            `・当時の押し引き判定：**${pf.stanceLabel}**`,
+            `・切った **${cutLabel}** の安全度：${safeInfo ? `**${safeInfo.label}（${safeInfo.score}/100点）** — ${safeInfo.reason}` : '安全寄り'}`,
+            `・形と有効牌：${SHANTEN_LABEL(prevCand.shanten)}（有効牌 ${prevCand.ukeireKinds}種${prevCand.ukeireCount}枚）`,
+            '',
+            `相手の攻撃に対してリスクを抑えながらしっかり手を維持した的確な回し打ち判断です！`,
+          ].join('\n');
+        }
+        if (safeInfo && safeInfo.score < 45 && recSafe && recSafe.score >= 70) {
+          return [
+            `**1つ前の打牌評価（${lastDiscard.turn}巡目：${cutLabel}切り）— 放銃リスク注意**`,
+            '',
+            `・当時の押し引き判定：**${pf.stanceLabel}**`,
+            `・切った **${cutLabel}** の安全度：**${safeInfo.label}（${safeInfo.score}/100点）** — ${safeInfo.reason}`,
+            `・当時の安全回し打ち候補：**${recLabel}切り**（${recSafe.label} / ${recSafe.score}点）`,
+            '',
+            `相手が攻めている局面では、危険牌の${cutLabel}を押すよりも、安全度の高い **${recLabel}** で形を保ちながら回す方が期待値的に有利でした。`,
+          ].join('\n');
+        }
+      }
+
       let pfNote = '';
       if (prevM4 && prevM4.threats && prevM4.threats.length > 0 && prevM4.pushFold) {
         const safeInfo = prevM4.safetyMap?.get(lastDiscard.tileId);
@@ -1598,26 +1630,39 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
       const c2 = targetAnalysis.candidates.find((c) => c.discard === mentionedTiles[1]);
       if (c1 && c2) {
         const targetM4 = targetContext.match4;
-        // ベタオリ推奨局面では牌効率ではなく守備安全度で比較する！
+        // ベタオリ／安全回し打ち推奨局面では相手脅威に対する守備安全度を最優先して比較する！
         if (
           targetM4 &&
           targetM4.threats?.length > 0 &&
-          targetM4.pushFold?.stance === 'BETAORI' &&
+          (targetM4.pushFold?.stance === 'BETAORI' || targetM4.pushFold?.stance === 'MAWASHI') &&
           targetM4.safetyMap?.has(c1.discard) &&
           targetM4.safetyMap?.has(c2.discard)
         ) {
           const s1 = targetM4.safetyMap.get(c1.discard);
           const s2 = targetM4.safetyMap.get(c2.discard);
-          const safer = s1.score >= s2.score ? { c: c1, s: s1 } : { c: c2, s: s2 };
-          const riskier = safer.c === c1 ? { c: c2, s: s2 } : { c: c1, s: s1 };
-          return [
-            `${prefix}今は **${targetM4.pushFold.stanceLabel}** の局面のため、安全度で比べると **${tileToShortLabel(safer.c.discard)}切り** の方が圧倒的に有利です！`,
-            '',
-            `・**${tileToShortLabel(safer.c.discard)}**：安全度 **${safer.s.label}（${safer.s.score}点）** — ${safer.s.reason}`,
-            `・**${tileToShortLabel(riskier.c.discard)}**：安全度 **${riskier.s.label}（${riskier.s.score}点）** — ${riskier.s.reason}`,
-            '',
-            `相手リーチ中は自分の受け入れよりも放銃回避が最優先なので、安全な **${tileToShortLabel(safer.c.discard)}** を選びましょう。`,
-          ].join('\n');
+          const isBetaori = targetM4.pushFold.stance === 'BETAORI';
+          const isRecMatch =
+            c1.discard === targetM4.pushFold.recommendedDiscard || c2.discard === targetM4.pushFold.recommendedDiscard;
+          if (isBetaori || isRecMatch || Math.abs(s1.score - s2.score) >= 25) {
+            const pick1 =
+              c1.discard === targetM4.pushFold.recommendedDiscard
+                ? true
+                : c2.discard === targetM4.pushFold.recommendedDiscard
+                ? false
+                : s1.score >= s2.score;
+            const safer = pick1 ? { c: c1, s: s1 } : { c: c2, s: s2 };
+            const riskier = pick1 ? { c: c2, s: s2 } : { c: c1, s: s1 };
+            return [
+              `${prefix}今は **${targetM4.pushFold.stanceLabel}** の局面のため、安全面を含めて比べると **${tileToShortLabel(safer.c.discard)}切り** の方が${isBetaori ? '圧倒的に' : ''}有利です！`,
+              '',
+              `・**${tileToShortLabel(safer.c.discard)}**：安全度 **${safer.s.label}（${safer.s.score}点）** — ${safer.s.reason}（有効牌${safer.c.ukeireCount}枚）`,
+              `・**${tileToShortLabel(riskier.c.discard)}**：安全度 **${riskier.s.label}（${riskier.s.score}点）** — ${riskier.s.reason}（有効牌${riskier.c.ukeireCount}枚）`,
+              '',
+              isBetaori
+                ? `相手リーチ中は自分の受け入れよりも放銃回避が最優先なので、安全な **${tileToShortLabel(safer.c.discard)}** を選びましょう。`
+                : `相手が攻めている今は、危険な **${tileToShortLabel(riskier.c.discard)}** を押すより、安全度の高い **${tileToShortLabel(safer.c.discard)}** でリスクを抑えながら手を進める（回し打ち）方が期待値が高いです。`,
+            ].join('\n');
+          }
         }
         const better = c1.compositeScore >= c2.compositeScore ? c1 : c2;
         const worse = better === c1 ? c2 : c1;
@@ -1661,22 +1706,31 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
       return `${prefix}**${tileToShortLabel(tid)} の守備安全度：${s.label}（${s.score} / 100点）**\n\n・理由：${s.reason}\n・ちなみに牌効率面では **${cand.gradeLabel}**（有効牌 ${cand.ukeireCount}枚）です。`;
     }
 
-    // ベタオリ推奨局面では守備の観点（押し引き方針）を先頭で説明して矛盾を防ぐ
+    // ベタオリ／安全回し打ち推奨局面では守備の観点（押し引き方針）を先頭で説明して矛盾を防ぐ
     const targetM4 = targetContext.match4;
     if (
       targetM4 &&
       targetM4.threats?.length > 0 &&
-      targetM4.pushFold?.stance === 'BETAORI' &&
+      (targetM4.pushFold?.stance === 'BETAORI' || targetM4.pushFold?.stance === 'MAWASHI') &&
       targetM4.safetyMap?.has(tid)
     ) {
       const pf = targetM4.pushFold;
       const s = targetM4.safetyMap.get(tid);
       const recLabel = tileToShortLabel(pf.recommendedDiscard);
       const recSafe = targetM4.safetyMap.get(pf.recommendedDiscard);
-      if (tid === pf.recommendedDiscard || s.score >= 80) {
-        return `${prefix}**${tileToShortLabel(tid)}切りは、このベタオリ局面で非常に良い守備打牌です！**\n\n・安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・相手がリーチ中の今はアガリよりも放銃回避が最優先のため、牌効率よりも安全度を優先して **${tileToShortLabel(tid)}** を切るのが正解です。`;
+      if (pf.stance === 'BETAORI') {
+        if (tid === pf.recommendedDiscard || s.score >= 80) {
+          return `${prefix}**${tileToShortLabel(tid)}切りは、このベタオリ局面で非常に良い守備打牌です！**\n\n・安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・相手がリーチ中の今はアガリよりも放銃回避が最優先のため、牌効率よりも安全度を優先して **${tileToShortLabel(tid)}** を切るのが正解です。`;
+        }
+        return `${prefix}今は **${pf.stanceLabel}** の局面のため、**${tileToShortLabel(tid)}** は放銃リスクの面でおすすめできません。\n\n・**${tileToShortLabel(tid)}** の安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・最安全候補の **${recLabel}**（${recSafe ? `${recSafe.label} / ${recSafe.score}点` : '最安全'}）から切ってベタオリしましょう。`;
       }
-      return `${prefix}今は **${pf.stanceLabel}** の局面のため、**${tileToShortLabel(tid)}** は放銃リスクの面でおすすめできません。\n\n・**${tileToShortLabel(tid)}** の安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・最安全候補の **${recLabel}**（${recSafe ? `${recSafe.label} / ${recSafe.score}点` : '最安全'}）から切ってベタオリしましょう。`;
+      // MAWASHI（回し打ち）
+      if (tid === pf.recommendedDiscard) {
+        return `${prefix}**${tileToShortLabel(tid)}切りは、この局面で最もバランスの良い回し打ち打牌です！**\n\n・押し引き判定：**${pf.stanceLabel}**\n・安全度：**${s.label}（${s.score}/100点）** — ${s.reason}\n・形も ${SHANTEN_LABEL(cand.shanten)}（有効牌${cand.ukeireCount}枚）を維持できるため、放銃リスクを抑えつつ戦えます。`;
+      }
+      if (s.score < 45 && recSafe && recSafe.score >= 70) {
+        return `${prefix}今は **${pf.stanceLabel}** の局面のため、危険牌の **${tileToShortLabel(tid)}**（${s.label} / ${s.score}点）を押すより、安全度の高い **${recLabel}切り**（${recSafe.label} / ${recSafe.score}点）で回す方が有利です。`;
+      }
     }
 
     // 「〇〇を切ったら何待ち？／有効牌は？」と特定の牌の有効牌を聞いた場合
