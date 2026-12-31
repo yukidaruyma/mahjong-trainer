@@ -13,7 +13,8 @@ import {
   isTerminalOrHonor,
   tileToShortLabel,
 } from './tiles.js';
-import { calculateShanten } from './shanten.js';
+import { calculateShanten, calculateStandardShanten } from './shanten.js';
+import { analyzeBlocks } from './efficiency.js';
 import { evaluateWinningHand } from './scoring.js';
 
 /**
@@ -706,262 +707,731 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
 }
 
 /**
- * 鳴き（ポン・チー）の推奨判断（門前時／すでに副露済み時を明確に区別）
+ * 鳴き直後の食い替え禁止牌ID集合を算出
+ */
+function computeKuikaeForbiddenIds(callOption) {
+  const forbidden = new Set([callOption.targetTileId]);
+  if (callOption.type === 'chi' && Array.isArray(callOption.meldTiles) && callOption.meldTiles.length === 3) {
+    const nums = callOption.meldTiles.map((id) => getNumber(id)).sort((a, b) => a - b);
+    const suitBase = getSuit(callOption.targetTileId) * 9;
+    const calledNum = getNumber(callOption.targetTileId);
+    if (calledNum === nums[0] && nums[2] < 9) {
+      forbidden.add(suitBase + nums[2]);
+    } else if (calledNum === nums[2] && nums[0] > 1) {
+      forbidden.add(suitBase + nums[0] - 2);
+    }
+  }
+  return forbidden;
+}
+
+/**
+ * 対々和（トイトイ）の厳密シャンテン数を算出
+ */
+function calcToitoiShanten(counts, openPonCount) {
+  const need = Math.max(0, 4 - openPonCount);
+  let koutsu = 0;
+  let pairs = 0;
+  for (let i = 0; i < 34; i++) {
+    if (counts[i] >= 3) koutsu++;
+    else if (counts[i] === 2) pairs++;
+  }
+  const remMelds = Math.max(0, need - koutsu);
+  const usedPairs = Math.min(pairs, remMelds);
+  const hasHead = pairs > usedPairs || (remMelds === 0 && pairs >= 1) ? 1 : 0;
+  return 2 * remMelds - usedPairs - hasHead;
+}
+
+/**
+ * 一気通貫（123+456+789）が副露＋手牌で確定しているか判定
+ */
+function hasConfirmedIttsu(counts, openMeldsList) {
+  const hasShuntsu = (base) => {
+    if (
+      openMeldsList.some(
+        (m) => m.type === 'shuntsu' && m.tiles[0] === base && m.tiles[1] === base + 1 && m.tiles[2] === base + 2
+      )
+    ) {
+      return true;
+    }
+    return counts[base] >= 1 && counts[base + 1] >= 1 && counts[base + 2] >= 1;
+  };
+  for (let s = 0; s < 3; s++) {
+    const b = s * 9;
+    if (hasShuntsu(b) && hasShuntsu(b + 3) && hasShuntsu(b + 6)) return true;
+  }
+  return false;
+}
+
+/**
+ * 三色同順が副露＋手牌で確定しているか判定
+ */
+function hasConfirmedSanshoku(counts, openMeldsList) {
+  const hasShuntsu = (base) => {
+    if (
+      openMeldsList.some(
+        (m) => m.type === 'shuntsu' && m.tiles[0] === base && m.tiles[1] === base + 1 && m.tiles[2] === base + 2
+      )
+    ) {
+      return true;
+    }
+    return counts[base] >= 1 && counts[base + 1] >= 1 && counts[base + 2] >= 1;
+  };
+  for (let n = 0; n <= 6; n++) {
+    if (hasShuntsu(n) && hasShuntsu(9 + n) && hasShuntsu(18 + n)) return true;
+  }
+  return false;
+}
+
+/**
+ * 鳴き（ポン・チー）の推奨判断（門前時／副露済み・食い替え禁止・場見え残枚数・フリテン・対リーチ安全度・役シャンテンを厳密考慮）
  */
 export function evaluateCallDecision(closedCounts, openMelds, callOption, opts = {}) {
   const {
     doraId = -1,
     redFiveCount = 0,
+    redFiveIdsInHand = null,
     calledTileIsRed = false,
     seatWind = 27,
     roundWind = 27,
     turn = 6,
     opponentRiichiCount = 0,
+    visibleCounts = null,
+    myDiscardIds = null,
+    threats = null,
+    isDealer = false,
+    forbiddenDiscards = null,
   } = opts;
-  const alreadyOpen = openMelds.length > 0;
-  const currentSh = calculateShanten(closedCounts, openMelds.length).shanten;
-  const callName = callOption.type === 'pon' ? 'ポン' : 'チー';
 
-  // 鳴いた後の手牌（1枚切る前提）での最小シャンテン数を計算
+  const alreadyOpen = openMelds.length > 0;
+  const currentShDetail = calculateShanten(closedCounts, openMelds.length);
+  const currentSh = currentShDetail.shanten;
+  const callName = callOption.type === 'pon' ? 'ポン' : 'チー';
+  const tileId = callOption.targetTileId;
+
+  // 0a. すでに手牌に暗刻（3枚）として揃っている牌の4枚目ポンは絶対に悪手
+  if (callOption.type === 'pon' && (closedCounts[tileId] || 0) >= 3) {
+    return {
+      recommend: 'SKIP',
+      label: 'スルー推奨（すでに暗刻あり）',
+      reason: `手牌にすでに${tileToShortLabel(tileId)}が暗刻（3枚）として揃っています。4枚目をポンすると門前と暗刻を崩すうえ、残った1枚が食い替え禁止になって損するためスルーが正解です。`,
+      metrics: { minSh: currentSh + 1, bestUkeire: 0, isGoodWait: false, allWaitsYaku: false, doraAfter: 0 },
+    };
+  }
+
+  const normalizedOpenMelds = openMelds.map((m) => ({
+    type: m.type === 'pon' || m.type === 'koutsu' ? 'koutsu' : 'shuntsu',
+    tiles: m.tiles.map((t) => (typeof t === 'number' ? t : t.id)).sort((a, b) => a - b),
+  }));
+  const nextOpenMelds = [
+    ...normalizedOpenMelds,
+    {
+      type: callOption.type === 'pon' ? 'koutsu' : 'shuntsu',
+      tiles: callOption.meldTiles.slice().sort((a, b) => a - b),
+    },
+  ];
+
+  // 鳴き後の残り枚数参照テーブル（visibleCounts未指定時は手牌＋副露＋鳴き牌から算出）
+  const visCounts = visibleCounts
+    ? visibleCounts.slice()
+    : (() => {
+        const v = closedCounts.slice();
+        for (const m of normalizedOpenMelds) {
+          for (const id of m.tiles) v[id]++;
+        }
+        v[tileId]++;
+        return v;
+      })();
+
+  // 食い替え禁止牌を除外した合法打牌一覧
+  const forbidden = forbiddenDiscards || computeKuikaeForbiddenIds(callOption);
   const afterCounts = closedCounts.slice();
   for (const id of callOption.consumeIds) afterCounts[id]--;
-  let minShAfter = 99;
+
+  const legalDiscards = [];
   for (let d = 0; d < 34; d++) {
-    if (afterCounts[d] === 0) continue;
+    if (afterCounts[d] > 0 && !forbidden.has(d)) legalDiscards.push(d);
+  }
+  if (legalDiscards.length === 0) {
+    return {
+      recommend: 'SKIP',
+      label: 'スルー推奨（食い替え手詰まり）',
+      reason: '鳴いた直後に食い替え禁止以外の合法打牌が残らないため鳴けません。',
+      metrics: { minSh: 99, bestUkeire: 0, isGoodWait: false, allWaitsYaku: false, doraAfter: 0 },
+    };
+  }
+
+  // ドラ総数（鳴き後・打牌前）と「特定牌dを切った後の実質ドラ枚数」
+  let doraTotalBeforeDiscard = redFiveCount + (calledTileIsRed ? 1 : 0);
+  if (doraId >= 0) {
+    doraTotalBeforeDiscard += closedCounts[doraId] || 0;
+    if (tileId === doraId) doraTotalBeforeDiscard++;
+    for (const m of normalizedOpenMelds) {
+      for (const id of m.tiles) {
+        if (id === doraId) doraTotalBeforeDiscard++;
+      }
+    }
+  }
+  const redFiveSet = Array.isArray(redFiveIdsInHand) ? new Set(redFiveIdsInHand) : null;
+  const doraAfterDiscard = (d) => {
+    let dt = doraTotalBeforeDiscard;
+    if (d === doraId) dt--;
+    if (redFiveSet && redFiveSet.has(d) && afterCounts[d] === 1) dt--;
+    return Math.max(0, dt);
+  };
+
+  // 合法打牌ごとのシャンテン数と受け入れ枚数（残枚数ベース）を算出
+  let minShAfter = 99;
+  const discardShMap = new Map();
+  for (const d of legalDiscards) {
     afterCounts[d]--;
-    const sh = calculateShanten(afterCounts, openMelds.length + 1).shanten;
+    const sh = calculateShanten(afterCounts, nextOpenMelds.length).shanten;
+    discardShMap.set(d, sh);
     if (sh < minShAfter) minShAfter = sh;
     afterCounts[d]++;
   }
 
+  const calcUkeireAfterDiscard = (d, sh) => {
+    afterCounts[d]--;
+    let uke = 0;
+    for (let w = 0; w < 34; w++) {
+      if (afterCounts[w] >= 4) continue;
+      const rem = Math.max(0, 4 - (visCounts[w] || 0));
+      if (rem === 0) continue;
+      afterCounts[w]++;
+      if (calculateShanten(afterCounts, nextOpenMelds.length).shanten < sh) uke += rem;
+      afterCounts[w]--;
+    }
+    afterCounts[d]++;
+    return uke;
+  };
+
+  let bestLegalUkeire = 0;
+  let bestLegalDoraAfter = doraTotalBeforeDiscard;
+  for (const d of legalDiscards) {
+    if (discardShMap.get(d) !== minShAfter) continue;
+    const uke = calcUkeireAfterDiscard(d, minShAfter);
+    const da = doraAfterDiscard(d);
+    if (uke > bestLegalUkeire || (uke === bestLegalUkeire && da > bestLegalDoraAfter)) {
+      bestLegalUkeire = uke;
+      bestLegalDoraAfter = da;
+    }
+  }
+
+  // テンパイ形の厳密検証ヘルパー（待ち残枚数・役成立・片アガリ・フリテン）
+  const inspectTenpai = (counts13, meldsList, extraRiverTileId = -1) => {
+    let totalWaitKinds = 0;
+    let totalWaitTiles = 0;
+    let validWaitKinds = 0;
+    let validWaitTiles = 0;
+    let liveWaitKinds = 0;
+    let liveValidWaitKinds = 0;
+    let isFuriten = false;
+    const isMenzenCheck = meldsList.length === 0;
+
+    for (let w = 0; w < 34; w++) {
+      if (counts13[w] >= 4) continue;
+      counts13[w]++;
+      if (calculateShanten(counts13, meldsList.length).shanten === -1) {
+        totalWaitKinds++;
+        const rem = Math.max(0, 4 - (visCounts[w] || 0));
+        totalWaitTiles += rem;
+        if (rem > 0) liveWaitKinds++;
+        if ((myDiscardIds && myDiscardIds.has(w)) || extraRiverTileId === w) {
+          isFuriten = true;
+        }
+        const ev = evaluateWinningHand(counts13, {
+          openMelds: meldsList,
+          winTile: w,
+          isTsumo: false,
+          isMenzen: isMenzenCheck,
+          isRiichi: false,
+          seatWind,
+          roundWind,
+        });
+        if (ev.isValid) {
+          validWaitKinds++;
+          validWaitTiles += rem;
+          if (rem > 0) liveValidWaitKinds++;
+        }
+      }
+      counts13[w]--;
+    }
+
+    const isGoodWait = (liveValidWaitKinds >= 2 && validWaitTiles >= 5) || validWaitTiles >= 6;
+    return {
+      totalWaitKinds,
+      totalWaitTiles,
+      validWaitKinds,
+      validWaitTiles,
+      hasAnyYakuWait: validWaitKinds > 0,
+      hasLiveYakuWait: validWaitTiles > 0,
+      allWaitsHaveYaku: totalWaitKinds > 0 && validWaitKinds === totalWaitKinds,
+      allLiveWaitsHaveYaku: liveWaitKinds > 0 && liveValidWaitKinds === liveWaitKinds,
+      isFuriten,
+      isGoodWait,
+    };
+  };
+
+  // 相手リーチ警戒時の打牌安全度マップ（evaluatePushFoldと完全整合させる）
+  const activeThreats = Array.isArray(threats) ? threats : [];
+  const riichiThreats = activeThreats.filter((t) => t.isRiichi);
+  const actualRiichiCount = Math.max(opponentRiichiCount, riichiThreats.length);
+  const hasDealerRiichi = riichiThreats.some((t) => t.isDealer);
+  const safetyMapAfter =
+    activeThreats.length > 0
+      ? evaluateHandSafety(legalDiscards, activeThreats, visCounts, { doraId, roundWind })
+      : null;
+
+  const wouldBetaoriOnTenpaiDiscard = (tpInfo, doraAfter, dSafety) => {
+    if (actualRiichiCount === 0) return false;
+    if (!tpInfo.hasLiveYakuWait) return dSafety < 70;
+    if (actualRiichiCount >= 2 && !tpInfo.isGoodWait && doraAfter < 2 && dSafety < 70) return true;
+    if (hasDealerRiichi && !tpInfo.isGoodWait && doraAfter === 0 && !isDealer && dSafety < 35) return true;
+    if (!alreadyOpen && !tpInfo.isGoodWait && doraAfter === 0 && dSafety < 35) return true;
+    return false;
+  };
+
   const improvesShanten = minShAfter < currentSh;
-  const tileId = callOption.targetTileId;
   const isYakuhaiTile = (id) => isDragon(id) || id === seatWind || id === roundWind;
   const isYakuhaiPon = callOption.type === 'pon' && isYakuhaiTile(tileId);
+  const isDoubleWindPon = isYakuhaiPon && tileId === seatWind && tileId === roundWind;
 
-  // すでに副露で役牌（白・發・中・自風・場風）のポンが確定しているか
-  const hasConfirmedYakuhai = openMelds.some((m) => {
-    const firstId = typeof m.tiles[0] === 'number' ? m.tiles[0] : m.tiles[0]?.id;
-    return (m.type === 'pon' || m.type === 'koutsu') && isYakuhaiTile(firstId);
-  });
+  // すでに副露で役牌のポンが確定しているか
+  const hasConfirmedYakuhai = normalizedOpenMelds.some(
+    (m) => m.type === 'koutsu' && isYakuhaiTile(m.tiles[0])
+  );
 
-  // 喰いタン可能性（鳴き面子＋既存副露がすべて中張牌であり、かつ残りの門前手牌も現実的にタンヤオへ移行可能であること）
-  let closedYaochuAfter = 0;
-  for (let i = 0; i < 34; i++) {
-    if (afterCounts[i] > 0 && isTerminalOrHonor(i)) closedYaochuAfter += afterCounts[i];
-  }
-  const meldsAllSimple =
-    callOption.meldTiles.every((t) => isSimple(t)) &&
-    openMelds.every((m) =>
-      m.tiles.every((t) => isSimple(typeof t === 'number' ? t : t.id))
-    );
-  const allTanyaoPossible =
-    meldsAllSimple && (minShAfter === 0 ? closedYaochuAfter <= 1 : closedYaochuAfter <= 2);
-
-  // 混一色・清一色可能性（副露＋鳴き面子がすべて同一数牌スート＋字牌で、残りの門前手牌も別スートが1枚以下）
-  let isHonitsuPossible = false;
-  for (let s = 0; s < 3; s++) {
-    const meldsFit =
-      callOption.meldTiles.every((t) => isHonor(t) || getSuit(t) === s) &&
-      openMelds.every((m) =>
-        m.tiles.every((t) => {
-          const id = typeof t === 'number' ? t : t.id;
-          return isHonor(id) || getSuit(id) === s;
-        })
-      );
-    if (!meldsFit) continue;
-    let offSuitClosed = 0;
-    for (let i = 0; i < 27; i++) {
-      if (afterCounts[i] > 0 && getSuit(i) !== s) offSuitClosed += afterCounts[i];
-    }
-    if (offSuitClosed <= (minShAfter === 0 ? 1 : 2)) {
-      isHonitsuPossible = true;
-      break;
-    }
-  }
-
-  // ドラ枚数（表ドラ＋赤ドラ＋鳴く牌が赤5の場合も合算）
-  let doraTotal = redFiveCount + (calledTileIsRed ? 1 : 0);
-  if (doraId >= 0) {
-    doraTotal += closedCounts[doraId] || 0;
-    if (tileId === doraId) doraTotal++;
-    for (const m of openMelds) {
-      for (const t of m.tiles) {
-        if ((typeof t === 'number' ? t : t.id) === doraId) doraTotal++;
+  // 役別の厳密シャンテン計算（喰いタン・混一色・対々和・一通・三色）
+  const meldsAllSimple = nextOpenMelds.every((m) => m.tiles.every((id) => isSimple(id)));
+  let tanyaoMinShAfter = 99;
+  if (meldsAllSimple) {
+    for (const d of legalDiscards) {
+      const simpleOnly = afterCounts.slice();
+      simpleOnly[d]--;
+      for (let i = 0; i < 34; i++) {
+        if (isTerminalOrHonor(i)) simpleOnly[i] = 0;
       }
+      const sh = calculateStandardShanten(simpleOnly, nextOpenMelds.length);
+      if (sh < tanyaoMinShAfter) tanyaoMinShAfter = sh;
     }
   }
+  const tanyaoShBefore = (() => {
+    if (!normalizedOpenMelds.every((m) => m.tiles.every((id) => isSimple(id)))) return 99;
+    const simpleBefore = closedCounts.slice();
+    for (let i = 0; i < 34; i++) {
+      if (isTerminalOrHonor(i)) simpleBefore[i] = 0;
+    }
+    return calculateStandardShanten(simpleBefore, normalizedOpenMelds.length);
+  })();
+  const tanyaoAdvances = meldsAllSimple && tanyaoMinShAfter < Math.min(currentSh, tanyaoShBefore);
+
+  let honitsuMinShAfter = 99;
+  let honitsuShBefore = 99;
+  for (let s = 0; s < 3; s++) {
+    if (!nextOpenMelds.every((m) => m.tiles.every((id) => isHonor(id) || getSuit(id) === s))) continue;
+    const beforeSuit = closedCounts.slice();
+    for (let i = 0; i < 27; i++) {
+      if (getSuit(i) !== s) beforeSuit[i] = 0;
+    }
+    const shB = calculateStandardShanten(beforeSuit, normalizedOpenMelds.length);
+    if (shB < honitsuShBefore) honitsuShBefore = shB;
+    for (const d of legalDiscards) {
+      const suitOnly = afterCounts.slice();
+      suitOnly[d]--;
+      for (let i = 0; i < 27; i++) {
+        if (getSuit(i) !== s) suitOnly[i] = 0;
+      }
+      const sh = calculateStandardShanten(suitOnly, nextOpenMelds.length);
+      if (sh < honitsuMinShAfter) honitsuMinShAfter = sh;
+    }
+  }
+  const honitsuAdvances = honitsuMinShAfter < Math.min(currentSh, honitsuShBefore);
+
+  const allMeldsAreKoutsu = nextOpenMelds.every((m) => m.type === 'koutsu');
+  let toitoiMinShAfter = 99;
+  let toitoiShBefore = 99;
+  if (allMeldsAreKoutsu) {
+    toitoiShBefore = calcToitoiShanten(closedCounts, normalizedOpenMelds.length);
+    for (const d of legalDiscards) {
+      afterCounts[d]--;
+      const sh = calcToitoiShanten(afterCounts, nextOpenMelds.length);
+      if (sh < toitoiMinShAfter) toitoiMinShAfter = sh;
+      afterCounts[d]++;
+    }
+  }
+  const toitoiAdvances = allMeldsAreKoutsu && toitoiMinShAfter < toitoiShBefore;
+
+  let confirmedIttsuAfter = false;
+  let confirmedSanshokuAfter = false;
+  for (const d of legalDiscards) {
+    if (discardShMap.get(d) !== minShAfter) continue;
+    afterCounts[d]--;
+    if (hasConfirmedIttsu(afterCounts, nextOpenMelds)) confirmedIttsuAfter = true;
+    if (hasConfirmedSanshoku(afterCounts, nextOpenMelds)) confirmedSanshokuAfter = true;
+    afterCounts[d]++;
+  }
+
   const hasYakuhaiPairOrKoutsu =
     hasConfirmedYakuhai ||
     isYakuhaiPon ||
     [27, 28, 29, 30, 31, 32, 33].some((id) => isYakuhaiTile(id) && afterCounts[id] >= 2);
 
-  // 0. すでにテンパイ済み（currentSh === 0）の場合：無駄鳴き・良形崩しを防止！
+  const baseMetrics = {
+    minSh: minShAfter,
+    bestUkeire: bestLegalUkeire,
+    isGoodWait: false,
+    allWaitsYaku: hasConfirmedYakuhai || isYakuhaiPon || confirmedIttsuAfter || confirmedSanshokuAfter,
+    doraAfter: bestLegalDoraAfter,
+  };
+
+  // 0. すでにテンパイ済み（currentSh === 0）の場合：無駄鳴き・良形崩しを防止しつつ、役なし/空テン解消・大幅待ち拡大のみ検討
   if (currentSh === 0) {
     if (!alreadyOpen) {
       return {
         recommend: 'SKIP',
         label: 'スルー推奨（すでに門前テンパイ）',
         reason: 'すでに門前でテンパイしているため、ここで鳴くとリーチ・ツモ・平和・裏ドラの権利を失ってしまいます。スルーして門前テンパイを維持しましょう。',
+        metrics: baseMetrics,
       };
     }
-    // すでに副露テンパイ中の場合、待ち枚数が明確に増える場合のみ検討
-    const countWaits = (cnts, meldsN) => {
-      let total = 0;
-      for (let t = 0; t < 34; t++) {
-        if (cnts[t] >= 4) continue;
-        cnts[t]++;
-        if (calculateShanten(cnts, meldsN).shanten === -1) total += 4 - (cnts[t] - 1);
-        cnts[t]--;
-      }
-      return total;
-    };
-    const beforeWaits = countWaits(closedCounts.slice(), openMelds.length);
-    let bestAfterWaits = 0;
+
+    const beforeTenpai = inspectTenpai(closedCounts.slice(), normalizedOpenMelds);
+    let bestAfter = null;
     if (minShAfter === 0) {
-      for (let d = 0; d < 34; d++) {
-        if (afterCounts[d] === 0) continue;
+      for (const d of legalDiscards) {
+        if (discardShMap.get(d) !== 0) continue;
         afterCounts[d]--;
-        if (calculateShanten(afterCounts, openMelds.length + 1).shanten === 0) {
-          const w = countWaits(afterCounts.slice(), openMelds.length + 1);
-          if (w > bestAfterWaits) bestAfterWaits = w;
-        }
+        const tp = inspectTenpai(afterCounts, nextOpenMelds, d);
         afterCounts[d]++;
+        const da = doraAfterDiscard(d);
+        const sf = safetyMapAfter ? safetyMapAfter.get(d)?.score ?? 50 : 60;
+        const betaori = wouldBetaoriOnTenpaiDiscard(tp, da, sf);
+        const item = { d, tp, da, sf, betaori };
+        if (
+          !bestAfter ||
+          (item.tp.hasLiveYakuWait ? 1 : 0) !== (bestAfter.tp.hasLiveYakuWait ? 1 : 0)
+            ? item.tp.hasLiveYakuWait
+            : (item.betaori ? 0 : 1) !== (bestAfter.betaori ? 0 : 1)
+            ? !item.betaori
+            : (item.tp.allLiveWaitsHaveYaku ? 1 : 0) !== (bestAfter.tp.allLiveWaitsHaveYaku ? 1 : 0)
+            ? item.tp.allLiveWaitsHaveYaku
+            : (item.tp.isFuriten ? 0 : 1) !== (bestAfter.tp.isFuriten ? 0 : 1)
+            ? !item.tp.isFuriten
+            : item.tp.validWaitTiles !== bestAfter.tp.validWaitTiles
+            ? item.tp.validWaitTiles > bestAfter.tp.validWaitTiles
+            : item.sf > bestAfter.sf
+        ) {
+          bestAfter = item;
+        }
       }
     }
-    if (bestAfterWaits >= beforeWaits + 3 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible)) {
-      return {
-        recommend: 'CALL',
-        label: `${callName}検討（待ち拡大）`,
-        reason: `すでにテンパイしていますが、${callName}することで待ち枚数が大きく広がるため、よりアガリやすい形へ変化させる価値があります。`,
+
+    if (bestAfter && bestAfter.tp.hasLiveYakuWait && !bestAfter.betaori) {
+      const m = {
+        minSh: 0,
+        bestUkeire: bestAfter.tp.validWaitTiles,
+        isGoodWait: bestAfter.tp.isGoodWait,
+        allWaitsYaku: bestAfter.tp.allWaitsHaveYaku,
+        doraAfter: bestAfter.da,
       };
+      // 鳴く前が役なしテンパイ・空テン（役あり待ち残0枚）だった場合 → 役ありテンパイへ転換！
+      if (!beforeTenpai.hasLiveYakuWait) {
+        return {
+          recommend: 'CALL',
+          label: `${callName}推奨（役ありテンパイへ転換）`,
+          reason: !beforeTenpai.hasAnyYakuWait
+            ? `現在は副露済みの役なしテンパイでアガれない状態ですが、${callName}することでアガリ役が成立するテンパイ（残り${bestAfter.tp.validWaitTiles}枚）へ転換できます。`
+            : `現在の待ちはすでに場に見え切っている（残り0枚）ため、${callName}してアガリ可能な待ち（残り${bestAfter.tp.validWaitTiles}枚）へ変えるのが有利です。`,
+          metrics: m,
+        };
+      }
+      // 片アガリ解消（役あり待ちが減らない場合）
+      if (
+        !beforeTenpai.allLiveWaitsHaveYaku &&
+        bestAfter.tp.allLiveWaitsHaveYaku &&
+        bestAfter.tp.validWaitTiles >= beforeTenpai.validWaitTiles
+      ) {
+        return {
+          recommend: 'CALL',
+          label: `${callName}推奨（片アガリ解消）`,
+          reason: `現在の片アガリ状態から、${callName}することでどの待ちでも確実に役が付くテンパイ（残り${bestAfter.tp.validWaitTiles}枚）へ改善できます。`,
+          metrics: m,
+        };
+      }
+      // 待ち枚数の明確な拡大（フリテン悪化なし）
+      if (
+        bestAfter.tp.validWaitTiles >= beforeTenpai.validWaitTiles + 3 &&
+        (!bestAfter.tp.isFuriten || beforeTenpai.isFuriten)
+      ) {
+        return {
+          recommend: 'CALL',
+          label: `${callName}検討（待ち拡大）`,
+          reason: `すでにテンパイしていますが、${callName}することで役あり待ちが ${beforeTenpai.validWaitTiles}枚 → ${bestAfter.tp.validWaitTiles}枚 へ大きく広がるため、よりアガリやすい形へ変化させる価値があります。`,
+          metrics: m,
+        };
+      }
     }
+
     return {
       recommend: 'SKIP',
       label: 'スルー推奨（すでにテンパイ済み）',
       reason: 'すでにテンパイしているため、ここで鳴いても待ちが広がらず手牌が短くなって守備力が下がります。そのままアガリ牌を待つのが基本です。',
+      metrics: baseMetrics,
     };
   }
 
   // 1. 相手リーチ中でテンパイしない仕掛けは守備力が落ちるためスルー
-  if (opponentRiichiCount > 0 && minShAfter > 0) {
+  if (actualRiichiCount > 0 && minShAfter > 0) {
     return {
       recommend: 'SKIP',
       label: 'スルー推奨（相手リーチ中）',
       reason: '相手がリーチ中で鳴いてもテンパイしないため、手牌を短くするとベタオリできなくなります。ここはスルーが安全です。',
+      metrics: baseMetrics,
     };
   }
 
-  // 2. 役牌ポン（門前でも副露済みでも超強力）
-  if (isYakuhaiPon && (improvesShanten || turn >= 5 || alreadyOpen)) {
-    return {
-      recommend: 'CALL',
-      label: `ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
-      reason: `役牌（${tileToShortLabel(tileId)}）が確定し、アガリ速度が大きく上がります。先手を取るうえで非常に強力な仕掛けです。`,
-    };
-  }
-
-  // 3. 鳴いて即テンパイ（1シャンテン以上から0シャンテンへ進む場合：実際にアガリ役が成立するかを厳密検証！）
+  // 2. 鳴いて即テンパイ（1シャンテン以上から0シャンテンへ進む場合：役・残枚数・フリテン・対リーチ安全度を厳密検証！）
   if (currentSh > 0 && minShAfter === 0) {
-    const nextOpenMelds = [
-      ...openMelds.map((m) => ({
-        type: m.type === 'pon' || m.type === 'koutsu' ? 'koutsu' : 'shuntsu',
-        tiles: m.tiles.map((t) => (typeof t === 'number' ? t : t.id)),
-      })),
-      {
-        type: callOption.type === 'pon' ? 'koutsu' : 'shuntsu',
-        tiles: callOption.meldTiles.slice(),
-      },
-    ];
-    let tenpaiHasAnyYaku = false;
-    let tenpaiHasFullYaku = false;
-    let bestFullYakuWaitTiles = 0;
-    for (let d = 0; d < 34; d++) {
-      if (afterCounts[d] === 0) continue;
+    let bestTenpai = null;
+    for (const d of legalDiscards) {
+      if (discardShMap.get(d) !== 0) continue;
       afterCounts[d]--;
-      if (calculateShanten(afterCounts, nextOpenMelds.length).shanten === 0) {
-        let waitCnt = 0;
-        let validCnt = 0;
-        let validTileSum = 0;
-        for (let w = 0; w < 34; w++) {
-          if (afterCounts[w] >= 4) continue;
-          afterCounts[w]++;
-          if (calculateShanten(afterCounts, nextOpenMelds.length).shanten === -1) {
-            waitCnt++;
-            const ev = evaluateWinningHand(afterCounts, {
-              openMelds: nextOpenMelds,
-              winTile: w,
-              isTsumo: false,
-              isMenzen: false,
-              isRiichi: false,
-              seatWind,
-              roundWind,
-            });
-            if (ev.isValid) {
-              validCnt++;
-              validTileSum += 4 - (afterCounts[w] - 1);
-            }
-          }
-          afterCounts[w]--;
-        }
-        if (validCnt > 0) tenpaiHasAnyYaku = true;
-        if (waitCnt > 0 && validCnt === waitCnt) {
-          tenpaiHasFullYaku = true;
-          if (validTileSum > bestFullYakuWaitTiles) bestFullYakuWaitTiles = validTileSum;
-        }
-      }
+      const tp = inspectTenpai(afterCounts, nextOpenMelds, d);
       afterCounts[d]++;
+      const da = doraAfterDiscard(d);
+      const sf = safetyMapAfter ? safetyMapAfter.get(d)?.score ?? 50 : 60;
+      const betaori = wouldBetaoriOnTenpaiDiscard(tp, da, sf);
+      const item = { d, tp, da, sf, betaori };
+
+      const isBetter = (a, b) => {
+        if (!b) return true;
+        if (a.tp.hasLiveYakuWait !== b.tp.hasLiveYakuWait) return a.tp.hasLiveYakuWait;
+        if (a.tp.hasAnyYakuWait !== b.tp.hasAnyYakuWait) return a.tp.hasAnyYakuWait;
+        if (a.betaori !== b.betaori) return !a.betaori;
+        if (a.tp.allLiveWaitsHaveYaku !== b.tp.allLiveWaitsHaveYaku) return a.tp.allLiveWaitsHaveYaku;
+        if (a.tp.isFuriten !== b.tp.isFuriten) return !a.tp.isFuriten;
+        if (a.tp.validWaitTiles !== b.tp.validWaitTiles) return a.tp.validWaitTiles > b.tp.validWaitTiles;
+        if (a.da !== b.da) return a.da > b.da;
+        return a.sf > b.sf;
+      };
+      if (isBetter(item, bestTenpai)) bestTenpai = item;
     }
 
-    if (!tenpaiHasAnyYaku) {
+    const tpMetrics = bestTenpai
+      ? {
+          minSh: 0,
+          bestUkeire: bestTenpai.tp.validWaitTiles,
+          isGoodWait: bestTenpai.tp.isGoodWait,
+          allWaitsYaku: bestTenpai.tp.allWaitsHaveYaku,
+          doraAfter: bestTenpai.da,
+        }
+      : baseMetrics;
+
+    if (!bestTenpai || !bestTenpai.tp.hasAnyYakuWait) {
       return {
         recommend: 'SKIP',
         label: 'スルー推奨（鳴くと役なしテンパイ）',
         reason: '鳴くと形はテンパイになりますが、アガリ役が付かず和了できません。スルーして役が付く形を目指しましょう。',
+        metrics: tpMetrics,
       };
     }
-    if (tenpaiHasFullYaku || alreadyOpen || isYakuhaiPon) {
-      // 門前から序盤に「ドラ0・愚形4枚以下」の1,000点テンパイへ鳴くのはリーチ・平和・ツモを失う損になりやすい
+
+    if (!bestTenpai.tp.hasLiveYakuWait) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（鳴くと空テン・残り0枚）',
+        reason: '鳴いてテンパイしても役が成立する待ち牌がすでに場に見え切っている（残り0枚）ためアガれません。スルーして別の形を目指しましょう。',
+        metrics: tpMetrics,
+      };
+    }
+
+    if (actualRiichiCount > 0 && bestTenpai.betaori) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（相手リーチ対安手愚形）',
+        reason: '相手がリーチ中に危険牌を切って愚形・安手テンパイへ鳴くと、手牌が短くなり放銃リスクに見合いません。ここはスルーして守備を優先しましょう。',
+        metrics: tpMetrics,
+      };
+    }
+
+    if (bestTenpai.tp.allLiveWaitsHaveYaku || alreadyOpen || isYakuhaiPon) {
+      // 門前からフリテンかつ愚形（良形でない）の即テンパイ鳴きはスルー寄り
+      if (!alreadyOpen && !isYakuhaiPon && bestTenpai.tp.isFuriten && !bestTenpai.tp.isGoodWait) {
+        return {
+          recommend: 'SKIP',
+          label: 'スルー推奨（鳴くとフリテン愚形）',
+          reason: '鳴いてテンパイしても自分の河に待ち牌があるフリテン状態（ロン不可）かつ待ち枚数も少ないため、門前を崩さず手変わりを待つ方が有利です。',
+          metrics: tpMetrics,
+        };
+      }
+      // 門前から序盤に「実質ドラ0・愚形4枚以下」の1,000点テンパイへ鳴くのはリーチ・平和・ツモを失う損になりやすい
       if (
         !alreadyOpen &&
         !isYakuhaiPon &&
-        opponentRiichiCount === 0 &&
-        doraTotal === 0 &&
+        actualRiichiCount === 0 &&
+        bestTenpai.da === 0 &&
         turn <= 7 &&
-        bestFullYakuWaitTiles > 0 &&
-        bestFullYakuWaitTiles <= 4
+        bestTenpai.tp.validWaitTiles <= 4
       ) {
         return {
           recommend: 'SKIP',
           label: 'スルー推奨（門前重視・安手愚形）',
-          reason: '鳴いて即テンパイにはなりますが、序盤でドラなし・愚形待ち（最大4枚以下）の1,000点手になってしまうため、門前リーチで打点と良形変化を狙う方が期待値が高いです。',
+          reason: '鳴いて即テンパイにはなりますが、序盤でドラなし・愚形待ち（残り4枚以下）の1,000点手になってしまうため、門前リーチで打点と良形変化を狙う方が期待値が高いです。',
+          metrics: tpMetrics,
         };
       }
       // 相手リーチ中に門前からドラなし（2人リーチならドラ1以下）の愚形テンパイへ鳴くと守備力が激減する
       if (
         !alreadyOpen &&
         !isYakuhaiPon &&
-        opponentRiichiCount > 0 &&
-        bestFullYakuWaitTiles <= 4 &&
-        (doraTotal === 0 || (opponentRiichiCount >= 2 && doraTotal < 2))
+        actualRiichiCount > 0 &&
+        bestTenpai.tp.validWaitTiles <= 4 &&
+        (bestTenpai.da === 0 || (actualRiichiCount >= 2 && bestTenpai.da < 2))
       ) {
         return {
           recommend: 'SKIP',
           label: 'スルー推奨（相手リーチ対安手愚形）',
           reason: '相手がリーチ中に門前からドラなしの愚形テンパイへ鳴くと、手牌が短くなり放銃リスクに見合いません。ここはスルーが安全です。',
+          metrics: tpMetrics,
         };
       }
+
+      const furiNote = bestTenpai.tp.isFuriten ? '（※フリテン待ちになるためツモ和了狙い）' : '';
+      const kataNote =
+        alreadyOpen && !bestTenpai.tp.allLiveWaitsHaveYaku
+          ? `（※片アガリのため役あり側・残り${bestTenpai.tp.validWaitTiles}枚でのアガリを意識）`
+          : '';
       return {
         recommend: 'CALL',
-        label: `${callName}推奨（即テンパイ）`,
-        reason: '鳴けば役ありの即テンパイになります。スピード優先で仕掛けてアガリを取りに行きましょう。',
+        label: isYakuhaiPon
+          ? `ポン推奨（役牌 ${tileToShortLabel(tileId)}・即テンパイ）`
+          : `${callName}推奨（即テンパイ）`,
+        reason: isYakuhaiPon
+          ? `役牌（${tileToShortLabel(tileId)}）が確定して即テンパイ（残り${bestTenpai.tp.validWaitTiles}枚）になります。先手を取るうえで非常に強力な仕掛けです。${furiNote}`
+          : `鳴けば役ありの即テンパイ（残り${bestTenpai.tp.validWaitTiles}枚）になります。スピード優先で仕掛けてアガリを取りに行きましょう。${furiNote}${kataNote}`,
+        metrics: tpMetrics,
       };
     }
+
     return {
       recommend: 'SKIP',
       label: 'スルー推奨（片アガリ・門前重視）',
       reason: '鳴いてテンパイしても一部の待ちでしか役が付かない（片アガリ）ため、門前を崩すよりリーチや役牌ポンを待つ方が期待値が高いです。',
+      metrics: tpMetrics,
     };
+  }
+
+  // 3. 非テンパイ時の役牌ポン（シャンテン悪化禁止・七対子/国士/門前好形・ダブ東を厳密考慮）
+  if (isYakuhaiPon) {
+    // 七対子・国士無双ルート等でシャンテンが悪化するポンは絶対に推奨しない
+    if (minShAfter > currentSh) {
+      const isRealChiitoi = currentShDetail.type === 'chiitoi' && currentSh <= 2;
+      const isRealKokushi = currentShDetail.type === 'kokushi' && currentSh <= 3;
+      const routeLabel = isRealChiitoi
+        ? '七対子ルート維持'
+        : isRealKokushi
+        ? '国士無双ルート維持'
+        : 'シャンテン悪化';
+      const routeReason = isRealChiitoi
+        ? `現在は七対子（チートイツ）の方が速い${currentSh}シャンテンですが、ここでポンすると七対子が消えて${minShAfter}シャンテンへ後退してしまいます。スルーして七対子を進めましょう。`
+        : isRealKokushi
+        ? `現在は国士無双（役満）の${currentSh}シャンテンです。ポンすると国士無双が消えて${minShAfter}シャンテンへ大幅に後退するためスルーが正解です。`
+        : `ここでポンすると${currentSh}シャンテンから${minShAfter}シャンテンへ後退してしまうため、手牌を短くする損の方が大きいです。スルーが基本です。`;
+      return {
+        recommend: 'SKIP',
+        label: `スルー推奨（${routeLabel}）`,
+        reason: routeReason,
+        metrics: baseMetrics,
+      };
+    }
+
+    if (alreadyOpen) {
+      if (improvesShanten || !hasConfirmedYakuhai) {
+        return {
+          recommend: 'CALL',
+          label: `ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
+          reason: !hasConfirmedYakuhai
+            ? `すでに副露しているため、役牌（${tileToShortLabel(tileId)}）をポンしてアガリ役を確定させる価値が非常に高いです。`
+            : `役牌（${tileToShortLabel(tileId)}）をポンして${minShAfter}シャンテンへ進み、先制アガリに大きく近づきます。`,
+          metrics: baseMetrics,
+        };
+      }
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（シャンテン進まず）',
+        reason: 'すでに役牌が確定しており、ここでポンしてもシャンテン数が進まないため手牌を短くするメリットが薄いです。',
+        metrics: baseMetrics,
+      };
+    }
+
+    // 門前からの役牌ポン
+    if (improvesShanten) {
+      // 3シャンテン以上残るドラ0の序盤バラバラ手は1枚目スルー寄り
+      if (minShAfter >= 3 && !isDoubleWindPon && bestLegalDoraAfter === 0 && turn <= 4) {
+        return {
+          recommend: 'SKIP',
+          label: 'スルー推奨（手が遠い・守備重視）',
+          reason: `ポンしてもまだ${minShAfter}シャンテンと遠くドラもないため、序盤から手牌を短くして守備力を下げるリスクに見合いません。1枚目はスルーして手牌の伸びを見ましょう。`,
+          metrics: baseMetrics,
+        };
+      }
+      return {
+        recommend: 'CALL',
+        label: isDoubleWindPon
+          ? `ポン推奨（連風牌 ${tileToShortLabel(tileId)}・2翻）`
+          : `ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
+        reason: isDoubleWindPon
+          ? `連風牌（${tileToShortLabel(tileId)}）の2翻が確定しつつ${minShAfter}シャンテンへ進みます。現代麻雀では最優先で仕掛けたい強力なポンです。`
+          : `役牌（${tileToShortLabel(tileId)}）が確定し、${minShAfter}シャンテンへ進んでアガリ速度が大きく上がります。先手を取るうえで非常に強力な仕掛けです。`,
+        metrics: baseMetrics,
+      };
+    }
+
+    // シャンテン数が変わらない場合（minShAfter === currentSh）
+    if (isDoubleWindPon && minShAfter <= 2) {
+      return {
+        recommend: 'CALL',
+        label: `ポン推奨（連風牌 ${tileToShortLabel(tileId)}・2翻確定）`,
+        reason: `シャンテン数は変わりませんが、場風＋自風の連風牌（${tileToShortLabel(tileId)}）で2翻が確定するため、スピードと打点の両面で1枚目からポンする価値が非常に高いです。`,
+        metrics: baseMetrics,
+      };
+    }
+
+    // 3シャンテン以上の遠いバラバラ手＋ドラ0はシャンテン進まないポンをしない
+    if (minShAfter >= 3 && bestLegalDoraAfter === 0) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（手が遠くシャンテン進まず）',
+        reason: `ポンしても${minShAfter}シャンテンのままでアガリが遠くドラもないため、手牌を短くして守備力を落とす損の方が大きいです。`,
+        metrics: baseMetrics,
+      };
+    }
+
+    // 門前で良形ターツが揃った好形1シャンテン（平和＋リーチ狙い）は序〜中盤のシャンテン進まないポンをスルー
+    const blocksBefore = analyzeBlocks(closedCounts, 0);
+    if (
+      currentSh === 1 &&
+      blocksBefore.ryanmenCount >= 2 &&
+      blocksBefore.badTaatsuCount === 0 &&
+      bestLegalDoraAfter <= 1 &&
+      turn <= 8
+    ) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（門前好形・シャンテン進まず）',
+        reason: 'すでに両面が揃った好形イーシャンテンのため、シャンテン数が進まないポンでリーチ・平和・ツモ・裏ドラを消すより門前で仕上げる方が期待値が高いです。',
+        metrics: baseMetrics,
+      };
+    }
+
+    if (minShAfter <= 2 && (turn >= 5 || bestLegalDoraAfter >= 1)) {
+      return {
+        recommend: 'CALL',
+        label: `ポン推奨（役牌 ${tileToShortLabel(tileId)}）`,
+        reason: `役牌（${tileToShortLabel(tileId)}）が確定し、ヘッドレス形など広い受け入れでアガリ速度が上がります。先手を取るうえで有力な仕掛けです。`,
+        metrics: baseMetrics,
+      };
+    }
   }
 
   // 4. すでに副露済み（非門前）のときの判断 — 絶対に「門前リーチ」とは言わない！
@@ -971,39 +1441,97 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
         recommend: 'SKIP',
         label: 'スルー推奨（シャンテン進まず）',
         reason: '鳴いてもシャンテン数が進まないため、手牌を短くして守備力を下げるメリットがありません。スルーが基本です。',
+        metrics: baseMetrics,
       };
     }
-    if (hasConfirmedYakuhai || allTanyaoPossible || isHonitsuPossible) {
+    if (hasConfirmedYakuhai) {
       return {
         recommend: 'CALL',
         label: `${callName}推奨（仕掛け進行・${minShAfter}シャンテンへ）`,
-        reason: hasConfirmedYakuhai
-          ? `すでに役牌が確定して副露しているため、門前には戻れません。ここで${callName}して${minShAfter}シャンテンへ進め、先制アガリを狙うのがセオリーです。`
-          : isHonitsuPossible
-          ? `すでに副露して混一色（ホンイツ）方向で仕掛けているため、ここで${callName}して${minShAfter}シャンテンへ進めるのが有力です。`
-          : `すでに副露して仕掛けているため、ここで${callName}してスピードを上げ、${minShAfter}シャンテンへ進めるのが有力です。`,
+        reason: `すでに役牌が確定して副露しているため、門前には戻れません。ここで${callName}して${minShAfter}シャンテンへ進め、先制アガリを狙うのがセオリーです。`,
+        metrics: baseMetrics,
+      };
+    }
+    if (confirmedIttsuAfter) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（一気通貫確定・${minShAfter}シャンテンへ）`,
+        reason: `ここで${callName}すると一気通貫が確定しつつ${minShAfter}シャンテンへ進みます。アガリ役が保証されるため迷わず進めましょう。`,
+        metrics: baseMetrics,
+      };
+    }
+    if (confirmedSanshokuAfter) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（三色同順確定・${minShAfter}シャンテンへ）`,
+        reason: `ここで${callName}すると三色同順が確定しつつ${minShAfter}シャンテンへ進みます。アガリ役が保証されるため積極的に進めましょう。`,
+        metrics: baseMetrics,
+      };
+    }
+    if (toitoiAdvances && toitoiMinShAfter <= 1) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（対々和・${toitoiMinShAfter}シャンテンへ）`,
+        reason: `すでに副露しており、ここで${callName}すると対々和（2翻）の${toitoiMinShAfter}シャンテンへ進みます。打点・速度ともに有力な仕掛けです。`,
+        metrics: { ...baseMetrics, minSh: toitoiMinShAfter },
+      };
+    }
+    if (honitsuAdvances && honitsuMinShAfter <= 2) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（混一色進行・${honitsuMinShAfter}シャンテンへ）`,
+        reason: `すでに副露して混一色（ホンイツ）方向で仕掛けているため、ここで${callName}して${honitsuMinShAfter}シャンテンへ進めるのが有力です。`,
+        metrics: { ...baseMetrics, minSh: honitsuMinShAfter },
+      };
+    }
+    if (tanyaoAdvances && tanyaoMinShAfter <= 2) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}推奨（喰いタン進行・${tanyaoMinShAfter}シャンテンへ）`,
+        reason: `すでに副露して喰いタン方向で仕掛けているため、ここで${callName}してスピードを上げ、${tanyaoMinShAfter}シャンテンへ進めるのが有力です。`,
+        metrics: { ...baseMetrics, minSh: tanyaoMinShAfter },
       };
     }
     return {
       recommend: 'SKIP',
       label: 'スルー推奨（役の見込み確認）',
-      reason: 'すでに副露していますが、役がまだ確定していないため安易に鳴くとアガれなくなるリスクがあります。役牌やタンヤオの形が見えてから進めましょう。',
+      reason: 'すでに副露していますが、この鳴きではアガリ役（役牌・タンヤオ・混一色・対々和等）のシャンテンが進まないため、安易に鳴くと役なしになるリスクがあります。',
+      metrics: baseMetrics,
     };
   }
 
-  // 5. 門前からの高打点仕掛け（ドラ2以上＋喰いタン可能、または混一色1シャンテン仕掛け）
-  if (improvesShanten && doraTotal >= 2 && allTanyaoPossible) {
+  // 5. 門前からの高打点仕掛け（厳密な役別シャンテンが進む場合のみ推奨！）
+  if (tanyaoAdvances && tanyaoMinShAfter <= 1 && bestLegalDoraAfter >= 2) {
     return {
       recommend: 'CALL',
-      label: `${callName}有力（ドラ${doraTotal}・速度重視）`,
-      reason: `ドラ（赤含む）が${doraTotal}枚あり鳴いても高打点が見込めます。喰いタンでスピードを上げて先制アガリを狙う価値が高いです。`,
+      label: `${callName}有力（ドラ${bestLegalDoraAfter}・喰いタン1シャンテン）`,
+      reason: `ドラ（赤含む）が${bestLegalDoraAfter}枚あり鳴いても高打点が見込めます。喰いタンで1シャンテンへ進めてスピード優先で先制アガリを狙う価値が高いです。`,
+      metrics: { ...baseMetrics, minSh: tanyaoMinShAfter },
     };
   }
-  if (improvesShanten && isHonitsuPossible && minShAfter <= 1 && (hasYakuhaiPairOrKoutsu || doraTotal >= 1)) {
+  if (
+    honitsuAdvances &&
+    honitsuMinShAfter <= 1 &&
+    (hasYakuhaiPairOrKoutsu || bestLegalDoraAfter >= 1)
+  ) {
     return {
       recommend: 'CALL',
       label: `${callName}有力（混一色1シャンテン）`,
-      reason: '混一色（ホンイツ）で高打点が見込める形から1シャンテンへ進みます。現代麻雀ではスピードと打点を両立できる強力な仕掛けです。',
+      reason: '混一色（ホンイツ）で高打点が見込める形から正真正銘の1シャンテンへ進みます。現代麻雀ではスピードと打点を両立できる強力な仕掛けです。',
+      metrics: { ...baseMetrics, minSh: honitsuMinShAfter },
+    };
+  }
+  if (
+    callOption.type === 'pon' &&
+    toitoiAdvances &&
+    toitoiMinShAfter <= 1 &&
+    (bestLegalDoraAfter >= 1 || hasYakuhaiPairOrKoutsu)
+  ) {
+    return {
+      recommend: 'CALL',
+      label: 'ポン有力（対々和1シャンテン）',
+      reason: '対々和（2翻）＋ドラ／役牌で高打点が見込める1シャンテンへ進みます。積極的に仕掛けてアガリを取りに行く価値が高いです。',
+      metrics: { ...baseMetrics, minSh: toitoiMinShAfter },
     };
   }
 
@@ -1014,5 +1542,6 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     reason: improvesShanten
       ? '鳴くとリーチ・平和などの門前役が消え、守備力も下がります。ここはスルーして門前リーチを目指す方が期待値が高いです。'
       : '鳴いてもシャンテン数が進まないため、わざわざ門前を崩すメリットがありません。スルーがセオリーです。',
+    metrics: baseMetrics,
   };
 }

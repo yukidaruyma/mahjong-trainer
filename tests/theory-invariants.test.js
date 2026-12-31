@@ -9,7 +9,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyCounts, parseHandString, tileToShortLabel } from '../src/engine/tiles.js';
 import { analyzeHand14 } from '../src/engine/efficiency.js';
-import { evaluateTileSafetyAgainst } from '../src/engine/defense.js';
+import { evaluateCallDecision, evaluateTileSafetyAgainst } from '../src/engine/defense.js';
+import { Match4Engine } from '../src/engine/match4.js';
 import {
   answerLocalQuestion,
   auditCoachReply,
@@ -296,4 +297,162 @@ test('現代麻雀セオリー不変条件: 字牌切れ枚数・ブロック不
   const qRes = answerLocalQuestion('東と中の違いは？', ana, null, { handTiles: p.tiles, doraIndicator: 0, turn: 3, seatWind: 27, roundWind: 27 });
   assert.equal(auditCoachReply(qRes, ana, { handTiles: p.tiles, doraIndicator: 0, turn: 3, seatWind: 27, roundWind: 27 }, '東と中の違いは？').ok, true);
   assert.ok(tileToShortLabel(ana.bestCandidate.discard) === '東');
+});
+
+test('鳴き判断(evaluateCallDecision / evaluateBestCallOption)不変条件: 暗刻ポン・七対子破壊・対リーチ矛盾・複数チー良形・空テン・役転換・役別シャンテン・コンテキスト整合', () => {
+  // 1. すでに暗刻(3枚)を持つ役牌の4枚目ポンは必ずSKIP
+  const ankoHand = parseHandString('13779m4p78s33555z').counts;
+  const ponWhite = { type: 'pon', targetTileId: 31, consumeIds: [31, 31], meldTiles: [31, 31, 31] };
+  const advAnko = evaluateCallDecision(ankoHand, [], ponWhite, { doraId: 0, seatWind: 27, roundWind: 27, turn: 6 });
+  assert.equal(advAnko.recommend, 'SKIP', '暗刻3枚持ちの白ポンは必ずSKIP');
+  assert.ok(advAnko.label.includes('暗刻'));
+
+  // 2. 七対子1シャンテン(5対子)・国士無双1シャンテンでシャンテン悪化する役牌ポンは必ずSKIP
+  const chiitoi1sh = parseHandString('335m99p455899s66z').counts;
+  const ponGreen = { type: 'pon', targetTileId: 32, consumeIds: [32, 32], meldTiles: [32, 32, 32] };
+  const advChii = evaluateCallDecision(chiitoi1sh, [], ponGreen, { doraId: 0, seatWind: 27, roundWind: 27, turn: 7 });
+  assert.equal(advChii.recommend, 'SKIP', '七対子1シャンテンを2シャンテンへ悪化させる發ポンはSKIP');
+  assert.ok(advChii.label.includes('七対子'));
+
+  const kokushi1sh = parseHandString('19m19p19s1234z55z2m').counts;
+  const advKoku = evaluateCallDecision(kokushi1sh, [], ponWhite, { doraId: 0, seatWind: 27, roundWind: 27, turn: 6 });
+  assert.equal(advKoku.recommend, 'SKIP', '国士無双1シャンテンを壊す白ポンはSKIP');
+  assert.ok(advKoku.label.includes('国士'));
+
+  // 3. 親リーチ中に無筋5p切り必須の安手愚形即テンパイチー／白ポンで「CALL → 直後BETAORI」矛盾が起きないこと
+  const gBetaCall = new Match4Engine({ totalRounds: 4 });
+  gBetaCall.dealerSeat = 1;
+  gBetaCall.players[1].isDealer = true;
+  gBetaCall.players[1].isRiichi = true;
+  gBetaCall.players[1].genbutsuSet = new Set([0]);
+  gBetaCall.players[0].isDealer = false;
+  gBetaCall.players[0].openMelds = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  gBetaCall.players[0].hand = parseHandString('123m2478s588p').tiles.map((t, i) => ({ ...t, uid: 100 + i }));
+  gBetaCall.doraIndicator = { id: 27, isRed: false, uid: 999 };
+  gBetaCall.doraId = 28;
+  gBetaCall.players[3].hand.push({ id: 26, isRed: false, uid: 998 });
+  gBetaCall.executeDiscard(3, gBetaCall.players[3].hand.length - 1, false);
+  assert.equal(gBetaCall.phase, 'call_prompt');
+  assert.equal(gBetaCall.pendingClaim.callAdvice.recommend, 'SKIP', '鳴いた直後にベタオリになる親リーチ対安手愚形チーはSKIP');
+
+  // 4. 複数チー候補(5689mに7m)でペンチャン89m(3枚)ではなく両面56m(7枚)を残す8-9でチーを推奨すること
+  const gMulti = new Match4Engine({ totalRounds: 4 });
+  gMulti.players[0].openMelds = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  gMulti.players[0].hand = parseHandString('5689m456p88s1z').tiles.map((t, i) => ({ ...t, uid: 100 + i }));
+  gMulti.players[0].isRiichi = false;
+  const chiOptsMulti = gMulti.getChiOptions(0, { id: 6, isRed: false, uid: 999 });
+  const bestMulti = gMulti.evaluateBestCallOption(0, null, chiOptsMulti, { id: 6, isRed: false });
+  assert.equal(bestMulti.advice.recommend, 'CALL');
+  assert.equal(bestMulti.option.label, '8-9でチー', '両面56mを残す8-9でチーを推奨すべき');
+
+  // 5. 待ち牌が4枚見えの空テン(残り0枚)へ進む鳴きは必ずSKIP
+  const gKara = new Match4Engine({ totalRounds: 4 });
+  gKara.players[0].openMelds = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  gKara.players[0].hand = parseHandString('234m45p89s55m1z').tiles.map((t, i) => ({ ...t, uid: 100 + i }));
+  gKara.players[1].discards = [0, 1, 2, 3].map((k) => ({ tile: { id: 24, isRed: false, uid: 500 + k }, isRiichiTile: false, isTsumogiri: false }));
+  const chiOptsKara = gKara.getChiOptions(0, { id: 14, isRed: false, uid: 999 });
+  const bestKara = gKara.evaluateBestCallOption(0, null, chiOptsKara, { id: 14, isRed: false });
+  assert.equal(bestKara.advice.recommend, 'SKIP', '4枚見えの空テンへ進むチーは必ずSKIP');
+  assert.ok(bestKara.advice.label.includes('空テン'));
+
+  // 6. 副露済み役なしテンパイから白ポンで役ありテンパイへ転換できる場合はCALL推奨
+  const noYakuOpen = parseHandString('123m55z45566p').counts;
+  const open234s = [{ type: 'chi', tiles: [{ id: 19 }, { id: 20 }, { id: 21 }] }];
+  const advRescue = evaluateCallDecision(noYakuOpen, open234s, ponWhite, { doraId: 0, seatWind: 28, roundWind: 27, turn: 8 });
+  assert.equal(advRescue.recommend, 'CALL', '副露役なしテンパイから白ポンで役ありテンパイになる場合はCALL');
+  assert.ok(advRescue.label.includes('役ありテンパイ'));
+
+  // 7. タンヤオ即テンパイ時に切る孤立ドラ(東)を実質ドラ0として正しく評価すること
+  const dropDoraHand = parseHandString('234m456p24s56s88p1z').counts;
+  const chi7s = { type: 'chi', targetTileId: 24, consumeIds: [22, 23], meldTiles: [22, 23, 24] };
+  const advDropDora = evaluateCallDecision(dropDoraHand, [], chi7s, { doraId: 27, redFiveCount: 0, seatWind: 28, roundWind: 27, turn: 4 });
+  assert.equal(advDropDora.recommend, 'SKIP', '切るドラを除くと実質ドラ0・愚形4枚になる序盤チーはSKIP');
+
+  // 8. 123m完成面子入りの偽喰いタン／他スート23p頼りの偽混一色1シャンテンを誤推奨しないこと
+  const fakeTanyao = parseHandString('123m35m46p7p68s55p').counts;
+  const chi4m = { type: 'chi', targetTileId: 3, consumeIds: [2, 4], meldTiles: [2, 3, 4] };
+  assert.equal(
+    evaluateCallDecision(fakeTanyao, [], chi4m, { doraId: 27, redFiveCount: 2, seatWind: 28, roundWind: 27, turn: 5 }).recommend,
+    'SKIP',
+    '123m完成面子を残したままの偽喰いタン仕掛けはSKIP'
+  );
+  const fakeHonitsu = parseHandString('123m57m89m23p55z12z').counts;
+  const chi6m = { type: 'chi', targetTileId: 5, consumeIds: [4, 6], meldTiles: [4, 5, 6] };
+  assert.equal(
+    evaluateCallDecision(fakeHonitsu, [], chi6m, { doraId: 27, seatWind: 28, roundWind: 27, turn: 5 }).recommend,
+    'SKIP',
+    '他スート23p頼りの偽混一色1シャンテンはSKIP'
+  );
+
+  // 9. 副露済みの対々和(2→1シャンテン)＆一気通貫確定をCALL推奨できること
+  const toitoiOpen = parseHandString('99m22p88p33s57p').counts;
+  const open111m = [{ type: 'pon', tiles: [{ id: 0 }, { id: 0 }, { id: 0 }] }];
+  const pon9m = { type: 'pon', targetTileId: 8, consumeIds: [8, 8], meldTiles: [8, 8, 8] };
+  assert.equal(
+    evaluateCallDecision(toitoiOpen, open111m, pon9m, { doraId: 27, seatWind: 28, roundWind: 27, turn: 6 }).recommend,
+    'CALL',
+    '副露済み対々和2→1シャンテンはCALL推奨'
+  );
+  const ittsuOpen = parseHandString('45m789m24p8p12z').counts;
+  const open123m = [{ type: 'chi', tiles: [{ id: 0 }, { id: 1 }, { id: 2 }] }];
+  const chi6mIttsu = { type: 'chi', targetTileId: 5, consumeIds: [3, 4], meldTiles: [3, 4, 5] };
+  assert.equal(
+    evaluateCallDecision(ittsuOpen, open123m, chi6mIttsu, { doraId: 27, seatWind: 28, roundWind: 27, turn: 6 }).recommend,
+    'CALL',
+    '副露済み一気通貫確定チーはCALL推奨'
+  );
+
+  // 10. 役牌ポン基準: 門前2両面ピンフ1シャンテン・4シャンテンバラバラ手はSKIP、ダブ東2翻2シャンテンはCALL
+  const pinfu1sh = parseHandString('234m456m45p67s55z9s').counts; // 13枚: 2面子+2両面+白対子+孤立9s
+  assert.equal(
+    evaluateCallDecision(pinfu1sh, [], ponWhite, { doraId: 0, seatWind: 28, roundWind: 27, turn: 5 }).recommend,
+    'SKIP',
+    '門前両面ピンフ1シャンテンでシャンテン進まない白ポンはSKIP'
+  );
+  const farHand = parseHandString('148m259p147s12z55z').counts;
+  assert.equal(
+    evaluateCallDecision(farHand, [], ponWhite, { doraId: 0, seatWind: 28, roundWind: 27, turn: 6 }).recommend,
+    'SKIP',
+    '4シャンテン・ドラ0でシャンテン進まない白ポンはSKIP'
+  );
+  const doubleEastHand = parseHandString('23m45p68s123p11z79m').counts;
+  const ponEast = { type: 'pon', targetTileId: 27, consumeIds: [27, 27], meldTiles: [27, 27, 27] };
+  assert.equal(
+    evaluateCallDecision(doubleEastHand, [], ponEast, { doraId: 0, seatWind: 27, roundWind: 27, turn: 3 }).recommend,
+    'CALL',
+    'ダブ東(2翻確定)の2シャンテン3巡目ポンはCALL推奨'
+  );
+
+  // 11. 鳴き判断中のGeminiコンテキストが古い14枚シャンテンではなく現在の13枚シャンテン＆候補一覧を出力すること
+  const staleAna14 = analyzeHand14(parseHandString('148m259p147s12357z').counts); // 4シャンテン
+  const claimHand13 = parseHandString('234m456p678s45m88p').tiles; // テンパイ(0シャンテン)
+  const claimCtxText = buildSituationContextText(staleAna14, null, {
+    handTiles: claimHand13,
+    doraIndicator: 0,
+    turn: 9,
+    seatWind: 27,
+    roundWind: 27,
+    match4: {
+      phase: 'call_prompt',
+      roundTitle: '東1局',
+      wallRemaining: 40,
+      scores: [25000, 25000, 25000, 25000],
+      playerNames: ['あなた', '下家', '対面', '上家'],
+      riichiFlags: [false, false, false, false],
+      meldCounts: [0, 0, 0, 0],
+      openMelds: [],
+      threats: [],
+      safetyMap: new Map(),
+      pendingClaim: {
+        discarder: 3,
+        tile: { id: 4, isRed: true },
+        canRon: false,
+        ponOption: null,
+        chiOptions: [{ label: '3-4でチー' }],
+        callAdvice: { recommend: 'SKIP', label: 'スルー推奨（すでに門前テンパイ）', reason: '門前維持' },
+      },
+    },
+  });
+  assert.ok(claimCtxText.includes('現在のシャンテン数: テンパイ（聴牌）'), `鳴き中は現在13枚のテンパイを表示すべき:\n${claimCtxText}`);
+  assert.ok(claimCtxText.includes('赤5萬') && claimCtxText.includes('3-4でチー'), '鳴きコンテキストに赤5表記と候補一覧が含まれるべき');
 });

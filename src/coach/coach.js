@@ -20,7 +20,10 @@ import {
   parseHandString,
   tileToCode,
   tileToShortLabel,
+  tilesToCounts,
 } from '../engine/tiles.js';
+import { calculateShanten } from '../engine/shanten.js';
+import { analyzeBlocks } from '../engine/efficiency.js';
 
 const SHANTEN_LABEL = (sh) => {
   if (sh === -1) return 'アガリ（和了）';
@@ -2302,10 +2305,22 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
     seatWind === 27 ? '（親）' : '（子）'
   }（役牌:${yakuhaiIds.map((id) => tileToShortLabel(id)).join('・')} ／ オタ風:${otakazeIds.map((id) => tileToShortLabel(id)).join('・')}）`;
 
-  const blocksLine = buildBlocksSummaryLine(analysis);
-
   const isClaimPrompt = Boolean(m4 && m4.pendingClaim);
   const isRoundEnded = Boolean(m4 && (m4.phase === 'round_over' || m4.phase === 'match_over'));
+  let liveClaimShanten = null;
+  let liveClaimBlocksLine = null;
+  if (isClaimPrompt && handTiles.length > 0) {
+    const counts13 = tilesToCounts(handTiles);
+    const openCount = m4.openMelds?.length || 0;
+    const shDetail = calculateShanten(counts13, openCount);
+    liveClaimShanten = shDetail.shanten;
+    const blk13 = analyzeBlocks(counts13, openCount);
+    liveClaimBlocksLine = buildBlocksSummaryLine({
+      currentBlocks: blk13,
+      currentShantenDetail: shDetail,
+    });
+  }
+  const blocksLine = liveClaimBlocksLine || buildBlocksSummaryLine(analysis);
   const topListText = isRoundEnded
     ? '（この局／試合はすでに終了しています。直前の打牌の振り返りや終局結果の解説を行ってください）'
     : isClaimPrompt
@@ -2455,7 +2470,17 @@ ${ldTop5}${ldDiffBlock}${ldBoardBlock}\n`;
       ? `\n- 押し引き数理判定: ${m4.pushFold.stanceLabel}（推奨打牌: ${tileToShortLabel(m4.pushFold.recommendedDiscard)}）\n- 安全度上位詳細: ${safeTopDetail}`
       : '';
     const claimText = m4.pendingClaim
-      ? `\n- 発生中の鳴き/ロン判断: ${tileToShortLabel(m4.pendingClaim.tile.id)} に対して ${m4.pendingClaim.callAdvice.label}（${m4.pendingClaim.callAdvice.reason}）`
+      ? (() => {
+          const cl = m4.pendingClaim;
+          const tLbl = tileToShortLabel(cl.tile.id, cl.tile.isRed);
+          const fromName = m4.playerNames?.[cl.discarder] || '他家';
+          const avail = [];
+          if (cl.canRon) avail.push('ロン');
+          if (cl.ponOption) avail.push('ポン');
+          for (const co of cl.chiOptions || []) avail.push(co.label || 'チー');
+          const availStr = avail.length > 0 ? ` / 選択可能:[${avail.join('・')}]` : '';
+          return `\n- 発生中の鳴き/ロン判断: ${fromName}の打牌「${tLbl}」に対して ${cl.callAdvice.label}（${cl.callAdvice.reason}）${availStr}`;
+        })()
       : '';
     const rankInfo = (() => {
       if (!m4.rankings || m4.rankings.length !== 4) return '';
@@ -2486,7 +2511,7 @@ ${ldTop5}${ldDiffBlock}${ldBoardBlock}\n`;
 - 手牌: ${handJa}（${handMpsz}）${curRedLine}
 - 状況: ${turnStr} / ${doraStr}
 - ${windLine}
-- 現在のシャンテン数: ${analysis ? SHANTEN_LABEL(analysis.currentShanten) : '-'}
+- 現在のシャンテン数: ${liveClaimShanten !== null ? SHANTEN_LABEL(liveClaimShanten) : analysis ? SHANTEN_LABEL(analysis.currentShanten) : '-'}
 - 5ブロック厳密分解: ${blocksLine}${curHonorLine}
 ${match4Section}${lastDiscardSection}
 【厳密計算による打牌候補】

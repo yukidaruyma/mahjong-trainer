@@ -890,51 +890,68 @@ export class Match4Engine {
   }
 
   /**
-   * ポン・複数チーの全候補を厳密評価し、最善の仕掛け候補（CALL優先・複数チー時は具体的な組み合わせ名付き）を返す
+   * ポン・複数チーの全候補を厳密評価し、最善の仕掛け候補（CALL優先・待ち枚数/良形/役完全性/ドラ比較付き）を返す
    */
   evaluateBestCallOption(seat, ponOpt, chiOpts, calledTile = null) {
     const p = this.players[seat];
     const closedCounts = tilesToCounts(p.hand);
-    let redFiveCount = p.hand.filter((t) => t.isRed).length;
+    const redFiveIdsInHand = p.hand.filter((t) => t.isRed).map((t) => t.id);
+    let redFiveCount = redFiveIdsInHand.length;
     for (const m of p.openMelds) {
       for (const t of m.tiles) {
         if (t.isRed) redFiveCount++;
       }
     }
+    const visibleCounts = this.getVisibleCountsFor(seat);
+    const threats = this.getThreatsFor(seat);
+    const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
     const evalOpts = {
       doraId: this.doraId,
       redFiveCount,
+      redFiveIdsInHand,
       calledTileIsRed: Boolean(calledTile?.isRed),
       seatWind: p.seatWind,
       roundWind: this.roundWind,
       turn: this.turnNumber,
       opponentRiichiCount: this.players.filter((x) => x.seat !== seat && x.isRiichi).length,
+      visibleCounts,
+      myDiscardIds,
+      threats,
+      isDealer: p.isDealer,
     };
     const allOpts = [];
     if (ponOpt) allOpts.push(ponOpt);
     for (const c of chiOpts) allOpts.push(c);
 
     const evaluated = allOpts.map((opt) => {
-      const advice = evaluateCallDecision(closedCounts, p.openMelds, opt, evalOpts);
-      // 鳴き後の最小シャンテン数を比較用スコアに算出
-      const after = closedCounts.slice();
-      for (const id of opt.consumeIds) after[id]--;
-      let minSh = 99;
-      for (let d = 0; d < 34; d++) {
-        if (after[d] === 0) continue;
-        after[d]--;
-        const sh = calculateShanten(after, p.openMelds.length + 1).shanten;
-        if (sh < minSh) minSh = sh;
-        after[d]++;
-      }
-      return { option: opt, advice, minSh };
+      const forbiddenDiscards = this.computeForbiddenIdsForCall(opt);
+      const advice = evaluateCallDecision(closedCounts, p.openMelds, opt, {
+        ...evalOpts,
+        forbiddenDiscards,
+      });
+      const metrics = advice.metrics || {
+        minSh: 99,
+        bestUkeire: 0,
+        isGoodWait: false,
+        allWaitsYaku: false,
+        doraAfter: 0,
+      };
+      return { option: opt, advice, metrics };
     });
 
     evaluated.sort((a, b) => {
       const aCall = a.advice.recommend === 'CALL' ? 1 : 0;
       const bCall = b.advice.recommend === 'CALL' ? 1 : 0;
       if (bCall !== aCall) return bCall - aCall;
-      if (a.minSh !== b.minSh) return a.minSh - b.minSh;
+      if (a.metrics.minSh !== b.metrics.minSh) return a.metrics.minSh - b.metrics.minSh;
+      const aFullYaku = a.metrics.allWaitsYaku ? 1 : 0;
+      const bFullYaku = b.metrics.allWaitsYaku ? 1 : 0;
+      if (bFullYaku !== aFullYaku) return bFullYaku - aFullYaku;
+      if (b.metrics.bestUkeire !== a.metrics.bestUkeire) return b.metrics.bestUkeire - a.metrics.bestUkeire;
+      const aGood = a.metrics.isGoodWait ? 1 : 0;
+      const bGood = b.metrics.isGoodWait ? 1 : 0;
+      if (bGood !== aGood) return bGood - aGood;
+      if (b.metrics.doraAfter !== a.metrics.doraAfter) return b.metrics.doraAfter - a.metrics.doraAfter;
       const aPon = a.option.type === 'pon' ? 1 : 0;
       const bPon = b.option.type === 'pon' ? 1 : 0;
       return bPon - aPon;

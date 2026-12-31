@@ -127,16 +127,59 @@ function runMatchFuzzer(matches = 100) {
           g.playerRespondClaim('ron');
           continue;
         }
-        const alreadyOpen = g.players[0].openMelds.length > 0;
+        const p0 = g.players[0];
+        const alreadyOpen = p0.openMelds.length > 0;
         if (alreadyOpen && cl.callAdvice?.reason?.includes('門前リーチ')) {
           violations.push(`非門前で門前リーチ推奨: ${cl.callAdvice.reason}`);
         }
         if (cl.callAdvice?.recommend === 'CALL') {
-          if (cl.canPon && cl.bestOption?.type === 'pon') g.playerRespondClaim('pon');
-          else if (cl.chiOptions?.length > 0) g.playerRespondClaim('chi', 0);
-          else g.playerRespondClaim('skip');
+          const recOpt = cl.recommendedOption;
+          const closedCounts = tilesToCounts(p0.hand);
+          const beforeSh = calculateShanten(closedCounts, p0.openMelds.length).shanten;
+          if (recOpt && recOpt.type === 'pon' && closedCounts[recOpt.targetTileId] >= 3) {
+            violations.push(`暗刻持ちの牌(${tileToShortLabel(recOpt.targetTileId)})をポン推奨`);
+          }
+          if (recOpt) {
+            const forbidden = g.computeForbiddenIdsForCall(recOpt);
+            const after = closedCounts.slice();
+            for (const id of recOpt.consumeIds) after[id]--;
+            let legalMinSh = 99;
+            for (let d = 0; d < 34; d++) {
+              if (after[d] === 0 || forbidden.has(d)) continue;
+              after[d]--;
+              const sh = calculateShanten(after, p0.openMelds.length + 1).shanten;
+              if (sh < legalMinSh) legalMinSh = sh;
+              after[d]++;
+            }
+            if (legalMinSh > beforeSh) {
+              violations.push(`鳴き推奨でシャンテン悪化 (${beforeSh}→${legalMinSh}: ${cl.callAdvice.label})`);
+            }
+          }
+
+          if (cl.ponOption && recOpt?.type === 'pon') {
+            g.playerRespondClaim('pon');
+          } else if (cl.chiOptions?.length > 0) {
+            const chiIdx = recOpt ? cl.chiOptions.indexOf(recOpt) : 0;
+            g.playerRespondClaim('chi', chiIdx >= 0 ? chiIdx : 0);
+          } else {
+            g.playerRespondClaim('pass');
+          }
+
+          // 鳴き推奨に従って鳴いた直後に空テン・役なし・ベタオリ矛盾が起きていないか検証
+          if (g.phase === 'player_turn' && g.playerAnalysis) {
+            const bestAfter = g.playerAnalysis.bestCandidate;
+            if (bestAfter && bestAfter.shanten === 0 && bestAfter.ukeireCount === 0) {
+              violations.push(`鳴き推奨の直後に空テン(残り0枚): ${cl.callAdvice.label}`);
+            }
+            if (bestAfter && bestAfter.shanten === 0 && bestAfter.isOpenNoYaku) {
+              violations.push(`鳴き推奨の直後に副露役なしテンパイ: ${cl.callAdvice.label}`);
+            }
+            if (g.playerPushFold && g.playerPushFold.stance === 'BETAORI') {
+              violations.push(`鳴き推奨直後にベタオリ矛盾(${cl.callAdvice.label} → ${g.playerPushFold.stanceLabel})`);
+            }
+          }
         } else {
-          g.playerRespondClaim('skip');
+          g.playerRespondClaim('pass');
         }
         continue;
       }

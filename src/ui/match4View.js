@@ -3,7 +3,8 @@
  */
 
 import { Match4Engine } from '../engine/match4.js';
-import { tileToShortLabel } from '../engine/tiles.js';
+import { tileToShortLabel, tilesToCounts } from '../engine/tiles.js';
+import { calculateShanten } from '../engine/shanten.js';
 import { generateOnePointAdvice, generateRoundSummaryAdvice } from '../coach/coach.js';
 import { renderTileButtonHtml, renderTileSvg } from './tileSvg.js';
 
@@ -613,7 +614,13 @@ export class Match4View {
             <strong>あなた</strong>
             <span class="m4-score">${g.scores[0].toLocaleString()}点</span>
             ${p.isRiichi ? '<span class="m4-riichi-pill">リーチ中</span>' : ''}
-            ${g.playerAnalysis ? `<span class="pill pill--emerald">${SHANTEN_LABEL(g.playerAnalysis.currentShanten)}</span>` : ''}
+            ${
+              p.hand.length % 3 === 1
+                ? `<span class="pill pill--emerald">${SHANTEN_LABEL(calculateShanten(tilesToCounts(p.hand), p.openMelds.length).shanten)}</span>`
+                : g.playerAnalysis
+                ? `<span class="pill pill--emerald">${SHANTEN_LABEL(g.playerAnalysis.currentShanten)}</span>`
+                : ''
+            }
           </div>
           <div class="muted-text" style="font-size:11.5px;">
             ${
