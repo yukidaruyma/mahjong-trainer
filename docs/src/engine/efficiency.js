@@ -274,7 +274,7 @@ export function evaluateYakuPotential(counts13, options = {}) {
     if (yaochuCount === 0) {
       potential.push('タンヤオ');
       bonusScore += 1.2;
-    } else if (yaochuCount === 1) {
+    } else if (yaochuCount === 1 && (shanten === null || shanten >= 1)) {
       potential.push('タンヤオ狙い');
       bonusScore += 0.4;
     }
@@ -351,10 +351,21 @@ export function evaluateYakuPotential(counts13, options = {}) {
   for (let i = 0; i < 34; i++) {
     suitCounts[getSuit(i)] += allCounts[i];
   }
+  const totalAllTiles = suitCounts[0] + suitCounts[1] + suitCounts[2] + suitCounts[3];
   for (let s = 0; s < 3; s++) {
     const openHasOtherNumSuit = [0, 1, 2].some((os) => os !== s && openSuitFlags[os]);
     if (openHasOtherNumSuit) continue;
-    if (suitCounts[s] >= 10 && suitCounts[3] === 0 && !openSuitFlags[3]) {
+    const otherNumSuitTiles = totalAllTiles - suitCounts[s] - suitCounts[3];
+    if (shanten === 0) {
+      // テンパイ時は他スートの牌が1枚でも混ざっていたら清一色・混一色にはならない
+      if (otherNumSuitTiles === 0 && suitCounts[3] === 0 && !openSuitFlags[3]) {
+        potential.push('清一色');
+        bonusScore += 2.5;
+      } else if (otherNumSuitTiles === 0 && suitCounts[3] > 0) {
+        potential.push('混一色');
+        bonusScore += 1.8;
+      }
+    } else if (suitCounts[s] >= 10 && suitCounts[3] === 0 && !openSuitFlags[3]) {
       potential.push('清一色狙い');
       bonusScore += 2.0;
     } else if (suitCounts[s] + suitCounts[3] >= 11 && suitCounts[s] >= 7) {

@@ -81,8 +81,9 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
   const suitBase = getSuit(tileId) * 9;
   const num = getNumber(tileId);
   const g = opponent.genbutsuSet;
+  const vAt = (n) => (n >= 1 && n <= 9 ? visibleCounts[suitBase + (n - 1)] || 0 : 0);
 
-  // 筋判定
+  // 筋判定（4・5・6は隣接牌4枚見えの壁による両面否定も合算）
   let isFullSuji = false;
   let isHalfSuji = false;
   if (num <= 3) {
@@ -90,18 +91,18 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
   } else if (num >= 7) {
     isFullSuji = g.has(suitBase + (num - 3 - 1)); // 7->4, 8->5, 9->6
   } else {
-    // 4, 5, 6 は両側が必要
-    const low = g.has(suitBase + (num - 3 - 1));
-    const high = g.has(suitBase + (num + 3 - 1));
+    // 4, 5, 6 は両側の両面否定が必要（筋または4枚見え壁）
+    const low = g.has(suitBase + (num - 3 - 1)) || vAt(num - 1) >= 4 || vAt(num - 2) >= 4;
+    const high = g.has(suitBase + (num + 3 - 1)) || vAt(num + 1) >= 4 || vAt(num + 2) >= 4;
     isFullSuji = low && high;
     isHalfSuji = (low || high) && !isFullSuji;
   }
 
-  // 壁（ノーチャンス / ワンチャンス）判定
+  // 壁（ノーチャンス / 3･7壁 / ワンチャンス）判定
   let isNoChance = false;
+  let isWall37 = false;
   let isOneChance = false;
   let wallDesc = '';
-  const vAt = (n) => visibleCounts[suitBase + (n - 1)] || 0;
 
   if (num === 1) {
     if (vAt(2) >= 4) {
@@ -124,6 +125,27 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
     } else if (vAt(3) === 3) {
       isOneChance = true;
       wallDesc = '3が3枚見え（ワンチャンス）';
+    }
+  } else if (num === 3) {
+    if (vAt(2) >= 4 && vAt(4) >= 4) {
+      isNoChance = true;
+      wallDesc = '2と4が4枚見え（順子待ち完全否定）';
+    } else if (vAt(4) >= 4) {
+      isWall37 = true;
+      wallDesc = '4が4枚見え（両面・カンチャンなし、ペンチャン微警戒のみ）';
+    }
+  } else if (num === 7) {
+    if (vAt(6) >= 4 && vAt(8) >= 4) {
+      isNoChance = true;
+      wallDesc = '6と8が4枚見え（順子待ち完全否定）';
+    } else if (vAt(6) >= 4) {
+      isWall37 = true;
+      wallDesc = '6が4枚見え（両面・カンチャンなし、ペンチャン微警戒のみ）';
+    }
+  } else if (num >= 4 && num <= 6) {
+    if (vAt(num - 1) >= 4 && vAt(num + 1) >= 4) {
+      isNoChance = true;
+      wallDesc = `${num - 1}と${num + 1}が4枚見え（順子待ち完全否定）`;
     }
   } else if (num === 9) {
     if (vAt(8) >= 4) {
@@ -154,6 +176,10 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
     score = isTerminal(tileId) ? 88 : 82;
     label = '壁(安)';
     reason = `${wallDesc}により順子待ちが否定された高安全牌`;
+  } else if (isWall37) {
+    score = 74;
+    label = '壁3･7';
+    reason = `${wallDesc}で両面待ちが否定された安全寄りの牌`;
   } else if (isFullSuji) {
     if (num === 1 || num === 9) {
       score = 80;
@@ -536,6 +562,53 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     }
   }
 
+  // 0. すでにテンパイ済み（currentSh === 0）の場合：無駄鳴き・良形崩しを防止！
+  if (currentSh === 0) {
+    if (!alreadyOpen) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（すでに門前テンパイ）',
+        reason: 'すでに門前でテンパイしているため、ここで鳴くとリーチ・ツモ・平和・裏ドラの権利を失ってしまいます。スルーして門前テンパイを維持しましょう。',
+      };
+    }
+    // すでに副露テンパイ中の場合、待ち枚数が明確に増える場合のみ検討
+    const countWaits = (cnts, meldsN) => {
+      let total = 0;
+      for (let t = 0; t < 34; t++) {
+        if (cnts[t] >= 4) continue;
+        cnts[t]++;
+        if (calculateShanten(cnts, meldsN).shanten === -1) total += 4 - (cnts[t] - 1);
+        cnts[t]--;
+      }
+      return total;
+    };
+    const beforeWaits = countWaits(closedCounts.slice(), openMelds.length);
+    let bestAfterWaits = 0;
+    if (minShAfter === 0) {
+      for (let d = 0; d < 34; d++) {
+        if (afterCounts[d] === 0) continue;
+        afterCounts[d]--;
+        if (calculateShanten(afterCounts, openMelds.length + 1).shanten === 0) {
+          const w = countWaits(afterCounts.slice(), openMelds.length + 1);
+          if (w > bestAfterWaits) bestAfterWaits = w;
+        }
+        afterCounts[d]++;
+      }
+    }
+    if (bestAfterWaits >= beforeWaits + 3 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible)) {
+      return {
+        recommend: 'CALL',
+        label: `${callName}検討（待ち拡大）`,
+        reason: `すでにテンパイしていますが、${callName}することで待ち枚数が大きく広がるため、よりアガリやすい形へ変化させる価値があります。`,
+      };
+    }
+    return {
+      recommend: 'SKIP',
+      label: 'スルー推奨（すでにテンパイ済み）',
+      reason: 'すでにテンパイしているため、ここで鳴いても待ちが広がらず手牌が短くなって守備力が下がります。そのままアガリ牌を待つのが基本です。',
+    };
+  }
+
   // 1. 相手リーチ中でテンパイしない仕掛けは守備力が落ちるためスルー
   if (opponentRiichiCount > 0 && minShAfter > 0) {
     return {
@@ -554,15 +627,15 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
     };
   }
 
-  // 3. 鳴いて即テンパイ（役の見込みあり、またはすでに役牌確定／喰いタン可能）
-  if (minShAfter === 0 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible)) {
+  // 3. 鳴いて即テンパイ（1シャンテン以上から0シャンテンへ進む場合のみ）
+  if (currentSh > 0 && minShAfter === 0 && (isYakuhaiPon || hasConfirmedYakuhai || allTanyaoPossible)) {
     return {
       recommend: 'CALL',
       label: `${callName}推奨（即テンパイ）`,
       reason: '鳴けば即テンパイになります。役が成立するならスピード優先で仕掛けてアガリを取りに行きましょう。',
     };
   }
-  if (minShAfter === 0 && alreadyOpen) {
+  if (currentSh > 0 && minShAfter === 0 && alreadyOpen) {
     return {
       recommend: 'CALL',
       label: `${callName}検討（即テンパイ・役確認）`,

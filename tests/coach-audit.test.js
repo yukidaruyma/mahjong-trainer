@@ -12,6 +12,7 @@ import {
   evaluateHandSafety,
   evaluatePushFold,
   evaluateRiichiDecision,
+  evaluateTileSafetyAgainst,
 } from '../src/engine/defense.js';
 import { Match4Engine } from '../src/engine/match4.js';
 import {
@@ -347,6 +348,76 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   const opp2Meld = { name: '下家CPU', isRiichi: false, isDealer: false, seatWind: 28, genbutsuSet: new Set(), openMelds: [{}, {}] };
   const sf2Meld = evaluateHandSafety([22], [opp2Meld], emptyCounts());
   assert.equal(sf2Meld.get(22).tier, 'warn', 'score=34ならtierもwarnに同期されていること');
+
+  // 23. 親リーチ対愚形安手テンパイで pushFold=BETAORI と playerRiichiAdvice が画面上で矛盾しないこと
+  const gBeta = new Match4Engine({ totalRounds: 4 });
+  const gpBeta = gBeta.players[0];
+  gpBeta.isDealer = false;
+  gpBeta.hand = parseHandString('123456m13p578999s').tiles.map((t, i) => ({ ...t, uid: 100 + i }));
+  gpBeta.openMelds = [];
+  gpBeta.isRiichi = false;
+  gpBeta.discards = [];
+  gBeta.dealerSeat = 1;
+  gBeta.players[1].isDealer = true;
+  gBeta.players[1].isRiichi = true;
+  gBeta.players[1].genbutsuSet = new Set([0]); // 1m現物
+  gBeta.doraIndicator = { id: 27, isRed: false, uid: 999 }; // ドラ南
+  gBeta.doraId = 28;
+  gBeta.computePlayerCoachData();
+  assert.equal(gBeta.playerPushFold.stance, 'BETAORI');
+  assert.equal(gBeta.playerRiichiAdvice.recommend, 'FOLD', 'ベタオリ推奨局面ではリーチアドバイスもFOLDで統一すること');
+
+  // 24. すでにテンパイ済み（門前/副露）の鳴き提案で「鳴けば即テンパイ」と誤推奨しないこと
+  const menzenTenpai = parseHandString('234m34456p56788s').counts;
+  const chi2p = { type: 'chi', targetTileId: 10, consumeIds: [11, 12], meldTiles: [10, 11, 12] };
+  assert.equal(evaluateCallDecision(menzenTenpai, [], chi2p, { doraId: 4 }).recommend, 'SKIP', '門前良形テンパイを崩すチーはSKIP');
+
+  const openTenpai = parseHandString('234m45688p45s').counts;
+  const whitePon = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  const chi3s = { type: 'chi', targetTileId: 20, consumeIds: [21, 22], meldTiles: [20, 21, 22] };
+  assert.equal(evaluateCallDecision(openTenpai, whitePon, chi3s, { doraId: 4 }).recommend, 'SKIP', '副露済み両面テンパイが悪化するチーはSKIP');
+
+  // 25. 4が4枚見えの「3」、6が4枚見えの「7」を「危険37（両面待ちの急所）」と誤判定しないこと
+  const vis37 = emptyCounts();
+  vis37[3] = 4; // 4m 4枚見え
+  vis37[14] = 4; // 6p 4枚見え
+  const oppR = { name: '下家CPU', isRiichi: true, isDealer: false, seatWind: 28, genbutsuSet: new Set() };
+  const s3m = evaluateTileSafetyAgainst(2, oppR, vis37);
+  const s7p = evaluateTileSafetyAgainst(15, oppR, vis37);
+  assert.equal(s3m.label, '壁3･7');
+  assert.ok(s3m.score >= 70 && !s3m.reason.includes('両面待ちの急所'));
+  assert.equal(s7p.label, '壁3･7');
+  assert.ok(s7p.score >= 70 && !s7p.reason.includes('両面待ちの急所'));
+
+  // 26. テンパイ(shanten=0)で1m入りの「タンヤオ狙い」や別スート面子入りの「清一色狙い」を出さないこと
+  const yTenpai1 = evaluateYakuPotential(parseHandString('123m34456p56788s').counts, { shanten: 0 });
+  assert.equal(yTenpai1.potential.includes('タンヤオ狙い'), false);
+  const yTenpai2 = evaluateYakuPotential(parseHandString('123456789m2m456p').counts, { shanten: 0 });
+  assert.equal(yTenpai2.potential.some((y) => y.includes('一色')), false);
+
+  // 27. リーチ中に全12パターンの質問をしても「まだテンパイではない」「〇〇切りがおすすめ」と矛盾しないこと＆ドラ実牌回答
+  const ALL_RIICHI_QS = [
+    'ここはどうしたら良い？',
+    'なんでこれを打つのが良いの？',
+    '有効牌（嬉しいツモ）を教えて',
+    '他の候補トップ5を比較して',
+    'ここは押すべき？オリるべき？',
+    '一番安全な牌はどれ？',
+    '鳴き・リーチはどう判断する？',
+    '何の役を狙うべき？',
+    'もっと簡単に教えて',
+    'リーチすべき？',
+  ];
+  for (const rq of ALL_RIICHI_QS) {
+    const rAns = answerLocalQuestion(rq, riichiAna, null, riichiCtx);
+    assert.equal(
+      /まだテンパイ|おすすめは \*\*|最善の \*\*/.test(rAns),
+      false,
+      `リーチ中の質問「${rq}」に矛盾回答: ${rAns}`
+    );
+  }
+  const ansDoraLive = answerLocalQuestion('ドラとは？', riichiAna, null, riichiCtx);
+  assert.ok(ansDoraLive.includes('2萬'), 'ドラ質問に現在の局の実際のドラ(2萬)が添えられること');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

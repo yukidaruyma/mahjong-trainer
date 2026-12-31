@@ -402,14 +402,23 @@ export class Match4Engine {
         else allWaitsHaveYaku = false;
       }
 
-      this.playerRiichiAdvice = evaluateRiichiDecision(best, {
-        doraCount,
-        hasNaturalYaku: anyWaitHasYaku,
-        allWaitsHaveYaku,
-        opponentRiichiCount: threats.filter((t) => t.isRiichi).length,
-        isDealer: p.isDealer,
-        isFuriten: willBeFuriten,
-      });
+      if (this.playerPushFold && this.playerPushFold.stance === 'BETAORI') {
+        this.playerRiichiAdvice = {
+          recommend: 'FOLD',
+          label: 'オリ推奨（リーチ非推奨・放銃回避）',
+          reason:
+            '相手リーチに対して愚形・安手や空テンで危険牌を切る必要があるため、リーチせず安全牌からベタオリするのが期待値的に有利です。',
+        };
+      } else {
+        this.playerRiichiAdvice = evaluateRiichiDecision(best, {
+          doraCount,
+          hasNaturalYaku: anyWaitHasYaku,
+          allWaitsHaveYaku,
+          opponentRiichiCount: threats.filter((t) => t.isRiichi).length,
+          isDealer: p.isDealer,
+          isFuriten: willBeFuriten,
+        });
+      }
     } else {
       this.playerRiichiAdvice = null;
     }

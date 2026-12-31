@@ -826,6 +826,17 @@ function answerGlossaryQuestion(question, context = {}) {
           extra = `\n\n**今のあなたの手牌での該当牌**：${matched.join('、')}`;
         }
       }
+      if (entry.title.startsWith('ドラ') && context.doraIndicator !== undefined) {
+        const indLbl = tileToShortLabel(context.doraIndicator);
+        const doraLbl = tileToShortLabel(getDoraFromIndicator(context.doraIndicator));
+        extra += `\n\n**現在の局のドラ**：ドラ表示牌が **${indLbl}** のため、ドラは **${doraLbl}** です。`;
+      }
+      if (entry.title.startsWith('フリテン') && m4) {
+        const furiNow = Boolean(m4.isFuriten || m4.willBeFuriten);
+        extra += `\n\n**現在のあなたの状態**：${
+          furiNow ? '**フリテン状態（ロン不可・ツモ和了のみ）** です。' : '現在はフリテンではありません。'
+        }`;
+      }
       return `**【用語解説】${entry.title}**\n\n${entry.body}${extra}`;
     }
   }
@@ -1089,6 +1100,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 5. 押し引き・守備・安全牌
   if (/(押|引|オリ|おり|降|守|安全|危)/.test(q)) {
+    if (isRiichiLocked) {
+      return 'すでに **リーチ宣言済み（全ツッパ）** のため、手牌を変えることはできず **ツモ切りのみ** となります。アガリ牌のツモ・出アガリを待ちましょう。';
+    }
     if (!m4) {
       return '押し引きや安全牌の判定は「4人対局」タブで対戦しているときにリアルタイム解析できます。一人麻雀では純粋なスピードと牌効率を鍛えるのが目的です。';
     }
@@ -1114,6 +1128,9 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 6. リーチ・鳴き判断
   if (/(リーチ|りーち|ダマ|だま|鳴|ポン|チー)/.test(q)) {
+    if (isRiichiLocked) {
+      return 'すでに **リーチ宣言済み** です！ここからは手牌を固定したまま、ツモ切りでアガリ牌を待ちます。';
+    }
     if (m4 && m4.riichiAdvice) {
       return `**【リーチ vs ダマテン判断】${m4.riichiAdvice.label}**\n\n${m4.riichiAdvice.reason}`;
     }
@@ -1158,13 +1175,16 @@ export function answerLocalQuestion(question, analysis, chosenDiscardId = null, 
 
   // 9. 役・打点
   if (/(役|打点|点数|ドラ|狙)/.test(q)) {
+    const doraText = context.doraIndicator !== undefined
+      ? `現在のドラは **${tileToShortLabel(getDoraFromIndicator(context.doraIndicator))}** です。`
+      : '';
+    if (isRiichiLocked) {
+      return `**リーチ中の役・打点状況**\n\n${doraText}\nすでに **リーチ宣言済み** のため手牌は固定です。立直に加えてツモ・一発・裏ドラの上乗せに期待しながら、ツモ切りで勝負を続けましょう。`;
+    }
     const defaultYakuMsg = isOpenHand
       ? 'すでに副露済みのため、役牌・タンヤオ・混一色・対々和など鳴きで成立する役を狙う局面'
       : 'まずはリーチ・ツモ・平和を目指す門前手';
     const yakuList = best.yakuPotential.length > 0 ? best.yakuPotential.join('、') : defaultYakuMsg;
-    const doraText = context.doraIndicator !== undefined
-      ? `現在のドラは **${tileToShortLabel(getDoraFromIndicator(context.doraIndicator))}** です。`
-      : '';
     const strategyNote = isOpenHand
       ? 'すでに鳴いている（非門前）状態なので、リーチや平和は付きません。アガリ役をしっかり確保しながらスピード最優先でまとめ切るのがコツです。'
       : '現代麻雀の基本は「**最速で良形先制リーチ**」です。ドラやタンヤオ・平和が自然に絡むなら活かし、無理に遠い役を追って受け入れを減らしすぎないのがコツです。';

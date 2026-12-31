@@ -459,7 +459,11 @@ export class SoloTrainer {
     };
   }
 
-  renderBlockVisualizer(blocks) {
+  renderBlockVisualizer(blocks, shantenDetail = null) {
+    const isSpecialChiitoi =
+      shantenDetail?.type === 'chiitoi' && shantenDetail.chiitoi < shantenDetail.standard;
+    const isSpecialKokushi =
+      shantenDetail?.type === 'kokushi' && shantenDetail.kokushi < shantenDetail.standard;
     const groups = [];
     for (const m of blocks.melds) {
       groups.push({
@@ -483,12 +487,15 @@ export class SoloTrainer {
       groups.push({ kind: 'iso', label: '孤立牌', tiles: blocks.isolated });
     }
 
-    const statusBadge =
-      blocks.blockStatus === 'ideal'
-        ? '<span class="pill pill--emerald">5ブロック（適正）</span>'
-        : blocks.blockStatus === 'over'
-        ? `<span class="pill" style="border-color:#fca5a5;color:#fecaca;">${blocks.blockCount}ブロック（過多：弱いターツを払う）</span>`
-        : `<span class="pill pill--gold">${blocks.blockCount}ブロック（不足：強い孤立牌を残す）</span>`;
+    const statusBadge = isSpecialChiitoi
+      ? '<span class="pill pill--gold">七対子ルート（7対子を目指す）</span>'
+      : isSpecialKokushi
+      ? '<span class="pill pill--gold">国士無双ルート（13種を集める）</span>'
+      : blocks.blockStatus === 'ideal'
+      ? '<span class="pill pill--emerald">5ブロック（適正）</span>'
+      : blocks.blockStatus === 'over'
+      ? `<span class="pill" style="border-color:#fca5a5;color:#fecaca;">${blocks.blockCount}ブロック（過多：弱いターツを払う）</span>`
+      : `<span class="pill pill--gold">${blocks.blockCount}ブロック（不足：強い孤立牌を残す）</span>`;
 
     const groupsHtml = groups
       .map(
@@ -825,7 +832,21 @@ export class SoloTrainer {
           <div class="status-pills">
             <span class="pill pill--gold">${this.isDealer ? '東1局 東家' : '東1局 南家'} / ${isReview ? `${this.discards[this.reviewIndex].turn}巡目（振り返り中）` : `${this.turn} / ${MAX_TURNS}巡目`}</span>
             <span class="pill pill--emerald">${SHANTEN_TEXT(activeAnalysis.currentShanten)}</span>
-            <span class="pill">${activeAnalysis.currentBlocks.blockCount}ブロック${activeAnalysis.currentBlocks.blockStatus === 'over' ? ' (過多)' : activeAnalysis.currentBlocks.blockStatus === 'ideal' ? ' (適正)' : ' (不足)'}</span>
+            <span class="pill">${
+              activeAnalysis.currentShantenDetail?.type === 'chiitoi' &&
+              activeAnalysis.currentShantenDetail.chiitoi < activeAnalysis.currentShantenDetail.standard
+                ? '七対子ルート'
+                : activeAnalysis.currentShantenDetail?.type === 'kokushi' &&
+                  activeAnalysis.currentShantenDetail.kokushi < activeAnalysis.currentShantenDetail.standard
+                ? '国士無双ルート'
+                : `${activeAnalysis.currentBlocks.blockCount}ブロック${
+                    activeAnalysis.currentBlocks.blockStatus === 'over'
+                      ? ' (過多)'
+                      : activeAnalysis.currentBlocks.blockStatus === 'ideal'
+                      ? ' (適正)'
+                      : ' (不足)'
+                  }`
+            }</span>
             ${this.isRiichi ? '<span class="pill" style="background:#b91c1c;border-color:#fca5a5;color:#fff;">リーチ中</span>' : ''}
           </div>
 
@@ -889,7 +910,7 @@ export class SoloTrainer {
         })()}
 
         <!-- 5ブロック視覚分解（ガイドONまたは振り返り時） -->
-        ${this.guideMode || isReview ? this.renderBlockVisualizer(activeAnalysis.currentBlocks) : ''}
+        ${this.guideMode || isReview ? this.renderBlockVisualizer(activeAnalysis.currentBlocks, activeAnalysis.currentShantenDetail) : ''}
 
         <!-- 手牌14枚 -->
         <div class="hand-row">
