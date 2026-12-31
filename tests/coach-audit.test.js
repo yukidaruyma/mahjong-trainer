@@ -633,6 +633,25 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
     },
   });
   assert.ok(ctxRedWarn.includes('赤ドラ損注意') && ctxRedWarn.includes('赤5'), 'Geminiコンテキストに赤5誤切り情報が明記されること');
+
+  // 44. 6ブロック好形イーシャンテンからの不要ペンチャン/カンチャン落としは「危険牌先切り（2m→1m / 4m→2m）」が1位になること
+  // 一方でタンヤオ移行が絡む場合は従来どおり1m切りが1位になること
+  const penchanHand = parseHandString('1256m3466p123789s');
+  const penchanAna = analyzeHand14(penchanHand.counts, { doraIds: [22], seatWind: 27, roundWind: 27 });
+  assert.equal(penchanAna.bestCandidate.discard, 1, '1256m3466p123789s では危険牌先切りの2萬(id=1)が1位であるべき');
+  const ans1mVs2m = answerLocalQuestion('1萬と2萬のどちらから切るべき？', penchanAna, null, {
+    handTiles: penchanHand.tiles,
+    doraIndicator: 21,
+    turn: 6,
+  });
+  assert.ok(
+    ans1mVs2m.includes('2萬') && ans1mVs2m.includes('危険牌の先切り'),
+    `1萬と2萬の比較では2萬先切り（危険牌の先切り）を案内すべき: ${ans1mVs2m}`
+  );
+  // タンヤオが狙える形（123s/789s → 234s/678s）では1m切りが1位のまま
+  const penchanTanyao = parseHandString('1256m3466p234678s');
+  const penchanTanyaoAna = analyzeHand14(penchanTanyao.counts, { doraIds: [22], seatWind: 27, roundWind: 27 });
+  assert.equal(penchanTanyaoAna.bestCandidate.discard, 0, 'タンヤオが成立する1256m3466p234678s では1萬(id=0)切りが1位であるべき');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

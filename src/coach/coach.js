@@ -148,6 +148,21 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
   // 同じ牌、または最善手タイ（◎）だった場合
   if (targetCand.discard === refCand.discard || targetCand.grade === 'best') {
     const isTie = targetCand.discard !== refCand.discard;
+    const isSafeKeepPair =
+      isTie &&
+      targetCand.isSafeKeepTaatsuDrop &&
+      refCand.isSafeKeepTaatsuDrop &&
+      targetCand.ukeireCount === refCand.ukeireCount &&
+      refCand.compositeScore > targetCand.compositeScore;
+    if (isSafeKeepPair) {
+      return [
+        `**${tLabel}切り** も **${rLabel}切り** も受け入れは **${targetCand.ukeireKinds}種 ${targetCand.ukeireCount}枚**（良形率も同率）で牌効率は完全互角ですが、実戦（対局）では **${rLabel}から先に切る** のが現代麻雀のセオリーです！`,
+        '',
+        `・**危険牌の先切り**：${tLabel}より内側の **${rLabel}** の方が他家にロン・鳴きされやすいため、巡目が浅いうちに **${rLabel}** を先に処理し、より安全な **${tLabel}** を1巡でも長く手元に残す方が守備面で有利です。`,
+        `・**裏目ケア不要**：すでに良形ターツが揃った好形イーシャンテンのため、無理にこのブロックを活かす変化を追う必要がありません。`,
+        `・（※迷彩重視で ${tLabel}→${rLabel} と切るケースもありますが、基本は安全度優先の **${rLabel}先切り** が期待値高めです）`,
+      ].join('\n');
+    }
     return [
       isTie
         ? `**${tLabel}切りは最善手タイ（◎）の好打牌**ですよ！（${rLabel}切りとほぼ互角の最有力候補です）`
@@ -1916,8 +1931,9 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
             m4 && m4.threats.length > 0 && m4.safetyMap.has(c.discard)
               ? `, 守備安全度: ${m4.safetyMap.get(c.discard).label}(${m4.safetyMap.get(c.discard).score}点)`
               : '';
+          const safeKeepTag = c.isSafeKeepTaatsuDrop ? ', 不要ターツ落とし(危険牌先切り優先)' : '';
           const ukeList = formatUkeireSummary(c.ukeireTiles, 8);
-          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌: ${c.ukeireKinds}種${c.ukeireCount}枚${gw}${sf} | 主な有効牌: ${ukeList}`;
+          return `${idx + 1}位: ${tileToShortLabel(c.discard)}切り (${tileToCode(c.discard)}) | ${SHANTEN_LABEL(c.shanten)} | 有効牌: ${c.ukeireKinds}種${c.ukeireCount}枚${gw}${sf}${safeKeepTag} | 主な有効牌: ${ukeList}`;
         })
         .join('\n')
     : '（鳴き判断中のため牌効率候補なし）';
@@ -2026,6 +2042,7 @@ ${q}`;
   return `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した優しい麻雀コーチです。
 以下の局面と、プログラムが厳密計算したデータをもとに、私と自然な会話でやり取りしてください。
 ※受け入れ枚数・シャンテン数・安全度は以下の厳密計算データを正として参照し、計算を変えずに「なぜそれが良いのか／ダメなのか」を会話口調で分かりやすく教えてください。
+※守備の原則（安全度の高い1・9や字牌は手元に残し、危険度の高い内側の2〜8を先に切る＝危険牌の先切り）を逆に説明しないこと、また実際に成立しない役・手変わりを推測で捏造しないことを厳守してください。
 
 ${ctxText}
 
@@ -2060,6 +2077,11 @@ ${systemContext}`
           : `あなたは現代麻雀理論（期待値・牌効率・5ブロック理論・守備ベタオリ・押し引き）に精通した親しみやすい麻雀コーチです。
 ユーザーからの質問には、テンプレートを繰り返すのではなく、質問の意図に寄り添った自然な会話口調で簡潔かつ的確に答えてください。
 以下の「厳密計算による局面データ」を必ず事実の根拠として参照し、枚数やシャンテン数を自分で暗算して間違えないようにしてください。
+
+【厳守する現代麻雀の論理ルール】
+- 守備の基本は「危険牌の先切り・安全牌キープ」です。1・9や字牌など安全度の高い牌は「先に切る」のではなく「1巡でも長く手元に残し」、より危険度の高い内側の中張牌（2〜8）を巡目が浅いうちに先に切ります。絶対に論理を逆にしないでください。
+- すでに両面ターツが揃った6ブロック1シャンテンから不要なペンチャン（12/89）やカンチャン（24/68）を落とす場合、タンヤオ移行や変化の必要がなければ内側の危険牌（2・8・4・6）から先切りするのが現代麻雀のセオリーです（1・9から切るメリットは主に迷彩のみ）。
+- 現在の手牌構成から数学的に成立しない手変わりや役（存在しない一盃口・三色・タンヤオなど）を推測で捏造しないでください。
 
 ${systemContext}`,
       },

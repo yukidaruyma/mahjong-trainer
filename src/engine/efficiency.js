@@ -497,6 +497,15 @@ function evaluateLookahead(counts13, ukeireTiles, totalVisible, shantenAfter, fi
   };
 }
 
+function getTileDangerScore(id) {
+  if (isHonor(id)) return 0;
+  const n = getNumber(id);
+  if (n === 1 || n === 9) return 10;
+  if (n === 2 || n === 8) return 25;
+  if (n === 3 || n === 7) return 40;
+  return 55; // 4, 5, 6
+}
+
 /**
  * 14枚の手牌に対する全打牌候補の完全解析
  *
@@ -647,8 +656,20 @@ export function analyzeHand14(counts14, options = {}) {
     const doraPenalty = -14 * (c.doraLossCount || 0);
     const openNoYakuPenalty = c.isOpenNoYaku ? -350 : 0;
     const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
-    // 同じ受け入れ枚数なら弱い牌（孤立牌スコアが低い牌）を切る方が得
-    const tieBreak = -c.discardedStrength * 0.35;
+    // すでに両面等が揃った6ブロック1シャンテンから不要な愚形ターツ（12/89ペンチャン・24/68カンチャン等）を払う場合、
+    // 受け入れ・役が同条件なら「危険度の高い内側の牌を先切りして端寄りの安全牌を手元に残す（危険牌の先切り）」を優先する
+    const isSafeKeepTaatsuDrop =
+      currentBlocks.blockStatus === 'over' &&
+      c.shanten <= 1 &&
+      c.blocksAfter.blockStatus === 'ideal' &&
+      c.blocksAfter.badTaatsuCount === 0 &&
+      !c.isDoraDiscard &&
+      currentBlocks.taatsu.some((t) => t.type !== 'ryanmen' && t.tiles.includes(c.discard));
+    c.isSafeKeepTaatsuDrop = isSafeKeepTaatsuDrop;
+    // 同じ受け入れ枚数なら、不要ターツ落とし時は危険牌先切り優先／通常時は弱い孤立牌切り優先
+    const tieBreak = isSafeKeepTaatsuDrop
+      ? getTileDangerScore(c.discard) * 0.05
+      : -c.discardedStrength * 0.35;
 
     c.compositeScore =
       -shantenPenalty +
