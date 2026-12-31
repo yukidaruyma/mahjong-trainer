@@ -587,6 +587,21 @@ function getTileDangerScore(id) {
 }
 
 /**
+ * 七対子ルートでの「切りやすさ（高いほど先に切るべき中張牌／低いほど単騎・守備で残すべき字牌・端牌）」
+ */
+function getChiitoiDiscardPriority(id, seatWind = 27, roundWind = 27) {
+  if (isHonor(id)) {
+    const isYakuhai = isDragon(id) || id === seatWind || id === roundWind;
+    return isYakuhai ? 0.5 : 0.3; // オタ風や字牌は出やすく安全で単騎候補に最適
+  }
+  const n = getNumber(id);
+  if (n === 1 || n === 9) return 1.5; // 端牌も出やすく安全
+  if (n === 2 || n === 8) return 3.2;
+  if (n === 3 || n === 7) return 4.6;
+  return 5.5; // 4・5・6は危険で出にくいため七対子では最優先で切る
+}
+
+/**
  * 14枚の手牌に対する全打牌候補の完全解析
  *
  * @param {number[]} counts14 現在の14枚の手牌カウント
@@ -746,8 +761,16 @@ export function analyzeHand14(counts14, options = {}) {
       !c.isDoraDiscard &&
       currentBlocks.taatsu.some((t) => t.type !== 'ryanmen' && t.tiles.includes(c.discard));
     c.isSafeKeepTaatsuDrop = isSafeKeepTaatsuDrop;
-    // 同じ受け入れ枚数なら、不要ターツ落とし時は危険牌先切り優先／通常時は弱い孤立牌切り優先
-    const tieBreak = isSafeKeepTaatsuDrop
+    // 七対子ルートでは通常手と逆に「危険で出にくい中張牌(4・5・6)から先に切り、出やすく安全な字牌・端牌(1・9)を残す」
+    const isChiitoiCut =
+      c.shantenType === 'chiitoi' &&
+      actualFixedMelds === 0 &&
+      (currentShantenInfo.type === 'chiitoi' || c.shanten <= 1);
+    c.isChiitoiCut = isChiitoiCut;
+    // 同じ受け入れ枚数なら、七対子は中張牌先切り／不要ターツ落としは危険牌先切り／通常時は弱い孤立牌切り優先
+    const tieBreak = isChiitoiCut
+      ? getChiitoiDiscardPriority(c.discard, seatWind, roundWind) * 0.35
+      : isSafeKeepTaatsuDrop
       ? getTileDangerScore(c.discard) * 0.05
       : -c.discardedStrength * 0.35;
 

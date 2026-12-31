@@ -181,9 +181,15 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
   let reason = '';
 
   if (isNoChance) {
-    score = isTerminal(tileId) ? 88 : 82;
-    label = '壁(安)';
-    reason = `${wallDesc}により順子待ちが否定された高安全牌`;
+    if (vis >= 4) {
+      score = 96;
+      label = '完全壁';
+      reason = `${wallDesc}かつ自身も4枚見えのため、順子・シャンポン・単騎すべて否定の超安全牌`;
+    } else {
+      score = isTerminal(tileId) ? 88 : 82;
+      label = '壁(安)';
+      reason = `${wallDesc}により順子待ちが否定された高安全牌`;
+    }
   } else if (isWall37) {
     score = num === 2 || num === 8 ? 72 : 74;
     label = num === 2 || num === 8 ? '壁2･8' : '壁3･7';
@@ -205,6 +211,23 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
       score = 72;
       label = '両筋';
       reason = '両側の筋が通っており両面待ちが完全に否定された牌';
+    }
+    if (vis >= 4) {
+      score = Math.min(92, score + 6);
+      reason += '（自身も4枚見えでシャンポン・単騎なし）';
+    }
+    // リーチ宣言牌の筋（モロ引っ掛け微警戒）：宣言牌と同スートで距離3の筋は通常スジより放銃率がやや上がる
+    if (
+      opponent.isRiichi &&
+      opponent.riichiTileId !== null &&
+      opponent.riichiTileId !== undefined &&
+      !isHonor(opponent.riichiTileId) &&
+      getSuit(opponent.riichiTileId) === getSuit(tileId) &&
+      Math.abs(getNumber(opponent.riichiTileId) - num) === 3
+    ) {
+      const mhPenalty = num === 1 || num === 9 ? 5 : 8;
+      score = Math.max(40, score - mhPenalty);
+      reason += '（宣言牌の筋・モロ引っ掛け微警戒）';
     }
   } else if (isOneChance) {
     score = isTerminal(tileId) ? 66 : 58;
@@ -294,7 +317,17 @@ export function evaluateHandSafety(uniqueTileIds, threats, visibleCounts, opts =
  * 押し引き（PUSH / MAWASHI / BETAORI）を現代麻雀の期待値基準で総合判定
  */
 export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
-  const { isDealer = false, doraCount = 0, turn = 8, isRiichi = false, isMenzen = true } = opts;
+  const {
+    isDealer = false,
+    doraCount = 0,
+    turn = 8,
+    isRiichi = false,
+    isMenzen = true,
+    wallRemaining = 40,
+    isAllLast = false,
+    myRank = 2,
+    topLead = 0,
+  } = opts;
 
   if (!threats || threats.length === 0) {
     return {
@@ -408,12 +441,17 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     }
   } else if (sh === 1) {
     // イーシャンテン
-    if (bestSafety.score >= 70) {
+    if (isAllLast && myRank === 1 && topLead >= 4000 && bestSafety.score < 70) {
+      stance = 'BETAORI';
+      stanceLabel = 'ベタオリ推奨（オーラス・トップ逃げ切り）';
+      summary = `オーラスでトップ目のため、1シャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押して放銃逆転されるリスクを避けるのが最優先です。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう。`;
+      recommendedDiscard = safest.id;
+    } else if (bestSafety.score >= 70) {
       stance = 'MAWASHI';
       stanceLabel = isGoodWait ? '安全に押し（好形1シャンテン）' : '安全牌切り（1シャンテン維持）';
       summary = `最善の ${tileToShortLabel(best.discard)} は安全度が高め（${bestSafety.label}）なので、リスクを抑えながらテンパイを目指せます。`;
       recommendedDiscard = best.discard;
-    } else if (highValue && isGoodWait && turn <= 12 && riichiThreats.length === 1) {
+    } else if (highValue && isGoodWait && turn <= 12 && wallRemaining > 12 && riichiThreats.length === 1) {
       const safeWord = safest.score >= 52 ? '安全牌' : '比較的安全な牌';
       stance = 'MAWASHI';
       stanceLabel = '回し打ち・勝負検討';
@@ -453,6 +491,10 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
     opponentRiichiCount = 0,
     isDealer = false,
     isFuriten = false,
+    wallRemaining = 40,
+    isAllLast = false,
+    myRank = 2,
+    topLead = 0,
   } = opts;
   const isGoodWait =
     (bestCandidate.ukeireKinds >= 2 && bestCandidate.ukeireCount >= 5) || bestCandidate.ukeireCount >= 6;
@@ -495,6 +537,22 @@ export function evaluateRiichiDecision(bestCandidate, opts = {}) {
       recommend: 'RIICHI',
       label: '即リーチ推奨（片アガリ解消）',
       reason: 'ダマテンだと一部の待ち牌で役が成立しない（片アガリ）ため、リーチしてどの待ちでも確実にアガれるようにするのが有利です。',
+    };
+  }
+
+  if (isAllLast && myRank === 1 && topLead >= 2000 && hasNaturalYaku && allWaitsHaveYaku && opponentRiichiCount === 0) {
+    return {
+      recommend: 'DAMA',
+      label: 'ダマテン有力（オーラス・トップ逃げ切り）',
+      reason: 'オーラスでトップ目のため、リーチ棒1,000点を供託して他家を警戒させるより、役ありダマテンで確実にアガリ切ってトップを確定させるのがセオリーです。',
+    };
+  }
+
+  if (wallRemaining <= 7 && hasNaturalYaku && allWaitsHaveYaku && opponentRiichiCount === 0) {
+    return {
+      recommend: 'DAMA',
+      label: 'ダマテン有力（終盤・残りツモ僅か）',
+      reason: '残り山が極めて少なくリーチ棒1,000点を回収できるツモ回数が限られるため、すでに役があるならダマテンで出アガリと流局テンパイ維持を狙う方が期待値が高いです。',
     };
   }
 

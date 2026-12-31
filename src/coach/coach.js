@@ -148,6 +148,20 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
   // 同じ牌、または最善手タイ（◎）だった場合
   if (targetCand.discard === refCand.discard || targetCand.grade === 'best') {
     const isTie = targetCand.discard !== refCand.discard;
+    const isChiitoiTie =
+      isTie &&
+      targetCand.isChiitoiCut &&
+      refCand.isChiitoiCut &&
+      targetCand.ukeireCount === refCand.ukeireCount &&
+      refCand.compositeScore > targetCand.compositeScore;
+    if (isChiitoiTie) {
+      return [
+        `**${tLabel}切り** も **${rLabel}切り** も七対子の受け入れは **${targetCand.ukeireKinds}種 ${targetCand.ukeireCount}枚** で同数ですが、七対子では **${rLabel}から先に切って ${tLabel} を残す** のが現代麻雀のセオリーです！`,
+        '',
+        `・**単騎・重なりの出やすさ**：中張牌（4・5・6等）より端牌（1・9）や字牌の方が他家から切られやすく、七対子の単騎待ちとして圧倒的にアガリやすいです。`,
+        `・**守備面**：危険な **${rLabel}** を先に処理し、安全度の高い **${tLabel}** を手元に残せるため守備力も上がります。`,
+      ].join('\n');
+    }
     const isSafeKeepPair =
       isTie &&
       targetCand.isSafeKeepTaatsuDrop &&
@@ -251,18 +265,24 @@ function explainTileDifference(targetCand, refCand, analysis, context = {}) {
 
   // 4. 孤立牌の強さ・役牌の差（受け入れが同数〜僅差のときに決定打！）
   if (Math.abs(ukeDiff) <= 2 && !targetCand.isShantenBack) {
-    const seatWind = context.seatWind ?? m4?.seatWind ?? 27;
-    const roundWind = context.roundWind ?? m4?.roundWind ?? 27;
-    const isYakuHonor = (id) => isDragon(id) || id === seatWind || id === roundWind;
-    const tStr = getIsolatedTileStrength(targetCand.discard, doraId >= 0 ? [doraId] : [], seatWind, roundWind);
-    const rStr = getIsolatedTileStrength(refCand.discard, doraId >= 0 ? [doraId] : [], seatWind, roundWind);
-    if (tStr > rStr) {
-      if (isHonor(refCand.discard) && !isHonor(targetCand.discard)) {
-        reasons.push(`数牌の **${tLabel}** は隣の牌を引いて順子に育つ伸びしろがありますが、字牌の **${rLabel}** は重なるしか使い道がないため、先に **${rLabel}** を切る方が有利です。`);
-      } else if (isYakuHonor(targetCand.discard) && isHonor(refCand.discard) && !isYakuHonor(refCand.discard)) {
-        reasons.push(`**${tLabel}** は重なれば役がつく「役牌」ですが、**${rLabel}** は役がつかない字牌（オタ風）なので、**${rLabel}** から切るのがセオリーです。`);
-      } else {
-        reasons.push(`孤立牌としての価値（両面になりやすさ・変化の広さ）で **${tLabel}** を残して **${rLabel}** を切る方が将来的に強い形になりやすいです。`);
+    if (targetCand.isChiitoiCut && refCand.isChiitoiCut) {
+      reasons.push(
+        `七対子ルートでは通常手と逆に、放銃リスクが高く出にくい中張牌（**${rLabel}**）を先に切り、出やすく安全な字牌・端牌（**${tLabel}**）を単騎・重なり候補として残すのがセオリーです。`
+      );
+    } else {
+      const seatWind = context.seatWind ?? m4?.seatWind ?? 27;
+      const roundWind = context.roundWind ?? m4?.roundWind ?? 27;
+      const isYakuHonor = (id) => isDragon(id) || id === seatWind || id === roundWind;
+      const tStr = getIsolatedTileStrength(targetCand.discard, doraId >= 0 ? [doraId] : [], seatWind, roundWind);
+      const rStr = getIsolatedTileStrength(refCand.discard, doraId >= 0 ? [doraId] : [], seatWind, roundWind);
+      if (tStr > rStr) {
+        if (isHonor(refCand.discard) && !isHonor(targetCand.discard)) {
+          reasons.push(`数牌の **${tLabel}** は隣の牌を引いて順子に育つ伸びしろがありますが、字牌の **${rLabel}** は重なるしか使い道がないため、先に **${rLabel}** を切る方が有利です。`);
+        } else if (isYakuHonor(targetCand.discard) && isHonor(refCand.discard) && !isYakuHonor(refCand.discard)) {
+          reasons.push(`**${tLabel}** は重なれば役がつく「役牌」ですが、**${rLabel}** は役がつかない字牌（オタ風）なので、**${rLabel}** から切るのがセオリーです。`);
+        } else {
+          reasons.push(`孤立牌としての価値（両面になりやすさ・変化の広さ）で **${tLabel}** を残して **${rLabel}** を切る方が将来的に強い形になりやすいです。`);
+        }
       }
     }
   }
@@ -422,8 +442,11 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
       analysis.currentShantenDetail.kokushi < analysis.currentShantenDetail.standard);
 
   if (isSpecialChiitoi) {
+    const isBestTermOrHonor = isHonor(best.discard) || isTerminal(best.discard);
     reasons.push(
-      `対子が非常に多い **七対子（チートイツ）ルート** の手牌です。通常の5ブロックではなく「異なる7つの対子」を目指し、重なりやすい字牌・端牌や出やすい単騎候補を残して **${bestLabel}** を切るのが効率的です。`
+      isBestTermOrHonor
+        ? `対子が非常に多い **七対子（チートイツ）ルート** の手牌です。通常の5ブロックではなく「異なる7つの対子」を目指し、残り枚数・待ちの質・タンヤオ等の条件を踏まえて **${bestLabel}** を切るのが効率的です。`
+        : `対子が非常に多い **七対子（チートイツ）ルート** の手牌です。通常手とは逆に、危険で出にくい中張牌（**${bestLabel}**）から先に切り、出やすく安全な字牌・端牌（1・9）を単騎・重なり候補として残すのが現代麻雀のセオリーです。`
     );
   } else if (isSpecialKokushi) {
     reasons.push(
@@ -1967,6 +1990,7 @@ const MODERN_MAHJONG_THEORY_RULES = `【厳守する現代麻雀理論（統計�
    - ターツの強さ順：両面(8枚) ＝ リャンカン(8枚) ＞ フォロー付き愚形 ＞ カンチャン(4枚) ＞ ペンチャン(4枚)。二度受け（例：23と56で4が重複→12枚）のロスに注意。
    - 最強複合形（中ぶくれ4556・4連形3456・亜両面4566・暗刻両面45666・5枚連続34567）を安易に壊さない。
    - 不要ターツ落としの切り順（危険牌の先切り）：すでに両面等が揃った6ブロック1シャンテンから不要ペンチャン（12/89）やカンチャン（24/68）を払う場合、タンヤオ移行や変化の必要がなければ**危険度の高い内側の牌（2・8・4・6）から先切りし、安全な端寄りの牌（1・9・2・8）を1巡でも長く手元に残す**のがセオリー（1・9から切る利点は主に迷彩のみ）。
+   - 七対子ルートの逆転原則：七対子（チートイツ）では通常手と逆に、危険で出にくい中張牌（4・5・6）から先に切り、出やすく安全な字牌・端牌（1・9）を単騎・重なり候補として残す（ただしタンヤオ七対子確定やドラ単騎は例外）。
    - 受け入れ差が1〜3枚程度なら、最終待ちが両面になる選択（良形率重視）が有利になりやすい。
 5. 現代麻雀の守備・ベタオリ・押し引きセオリー（絶対に論理を逆にしない！）
    - 安全牌キープの鉄則：安全度の高い牌（現物・字牌・1・9）は「先に切る」のではなく「**手元に残して守備に使い、危険度の高い内側・中張牌（2〜8）を巡目が浅いうちに先切りする**」。絶対に逆の説明をしない。
@@ -1974,7 +1998,7 @@ const MODERN_MAHJONG_THEORY_RULES = `【厳守する現代麻雀理論（統計�
    - 筋は両面待ち否定のみで、カンチャン・ペンチャン・シャンポン・単騎には当たる。片筋の4・5・6はもう片側の両面が残るため無筋1・9より危険なことも多い。
    - 押し引き3原則：対先制リーチで「良形テンパイ」は押し有利、「2シャンテン以下」はほぼ100%ベタオリ、「愚形・安手の1シャンテン」から無筋押しは大幅マイナス。「空テン（残り0枚）」や「役なし副露テンパイ」から危険牌を押すのも損。
 6. リーチ・ダマテン・鳴き・特殊制約
-   - 門前テンパイで役なし・片アガリ・満貫未満なら愚形でも基本は先制即リーチが最強。ダマテン有力は「役あり＋ドラ3以上の満貫確定級」「愚形フリテンで手変わり待ち」「空テン（リーチ非推奨）」など限定的。
+   - 門前テンパイで役なし・片アガリ・満貫未満なら愚形でも基本は先制即リーチが最強。ダマテン有力は「役あり＋ドラ3以上の満貫確定級」「オーラスのトップ目逃げ切り」「残り山が極端に少ない終盤の役ありテンパイ」「愚形フリテンで手変わり待ち」「空テン（リーチ非推奨）」など限定的。
    - 同じ5を切るなら通常5から切り、赤5（＋1翻）を必ず残す。
    - ツモ和了可能なら即ツモ和了を案内、リーチ宣言済みならツモ切りのみ、食い替え禁止牌は打牌不可、フリテンはロン不可（ツモ和了のみ）。
 7. 絶対にやってはいけない誤回答の校正例（必ず守ること）
@@ -2011,14 +2035,19 @@ function buildBlocksSummaryLine(analysis) {
   return `${routeNote}${statusJa}（${parts.join(' / ')}）`;
 }
 
-function buildTopCandidateDiffs(analysis, m4) {
+function buildTopCandidateDiffs(analysis, m4, chosenDiscardId = null) {
   if (!analysis || !analysis.candidates || analysis.candidates.length < 2) return '';
   const best = analysis.candidates[0];
   const bestLabel = tileToShortLabel(best.discard);
   const bestMap = new Map(best.ukeireTiles.filter((u) => u.remaining > 0).map((u) => [u.id, u.remaining]));
+  const targets = analysis.candidates.slice(1, 4);
+  if (chosenDiscardId !== null && chosenDiscardId !== best.discard && !targets.some((c) => c.discard === chosenDiscardId)) {
+    const chosenCand = analysis.candidates.find((c) => c.discard === chosenDiscardId);
+    if (chosenCand) targets.push(chosenCand);
+  }
   const lines = [];
 
-  for (const cand of analysis.candidates.slice(1, 4)) {
+  for (const cand of targets) {
     const cLabel = tileToShortLabel(cand.discard);
     const notes = [];
     if (cand.shanten > best.shanten) {
@@ -2041,7 +2070,9 @@ function buildTopCandidateDiffs(analysis, m4) {
           notes.push(`良形率:${bestLabel}${Math.round(best.goodWaitRate * 100)}% vs ${cLabel}${Math.round(cand.goodWaitRate * 100)}%`);
         }
       }
-      if (best.isSafeKeepTaatsuDrop && cand.isSafeKeepTaatsuDrop && uDiff === 0) {
+      if (best.isChiitoiCut && cand.isChiitoiCut && uDiff === 0) {
+        notes.push(`七対子ルートのため出にくく危険な${bestLabel}を先に切り、出やすく安全な${cLabel}を単騎・重なり候補として残すのが有利`);
+      } else if (best.isSafeKeepTaatsuDrop && cand.isSafeKeepTaatsuDrop && uDiff === 0) {
         notes.push(`不要ターツ落とし同数のため危険牌の${bestLabel}を先切りし安全な${cLabel}を手元に残すのが有利`);
       }
     }
@@ -2052,7 +2083,8 @@ function buildTopCandidateDiffs(analysis, m4) {
       const sCand = m4.safetyMap.get(cand.discard);
       notes.push(`安全度:${bestLabel}[${sBest.label}/${sBest.score}] vs ${cLabel}[${sCand.label}/${sCand.score}]`);
     }
-    lines.push(`- 1位(${bestLabel}) vs ${cand.rank}位(${cLabel}): ${notes.join(' ／ ')}`);
+    const chosenTag = chosenDiscardId !== null && cand.discard === chosenDiscardId ? '【ユーザーが選んだ打牌】' : '';
+    lines.push(`- 1位(${bestLabel}) vs ${cand.rank}位(${cLabel})${chosenTag}: ${notes.join(' ／ ')}`);
   }
   return lines.join('\n');
 }
@@ -2119,7 +2151,7 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
         .join('\n')
     : '（鳴き判断中のため牌効率候補なし）';
 
-  const topDiffs = !isClaimPrompt && !isRoundEnded ? buildTopCandidateDiffs(analysis, m4) : '';
+  const topDiffs = !isClaimPrompt && !isRoundEnded ? buildTopCandidateDiffs(analysis, m4, chosenDiscardId) : '';
   const topDiffSection = topDiffs ? `\n【上位候補の厳密差分（推測せずここを根拠に比較すること）】\n${topDiffs}\n` : '';
 
   let lastDiscardSection = '';
@@ -2535,11 +2567,14 @@ export function generateOnePointAdvice(analysis, context = {}) {
       analysis.currentShantenDetail.kokushi < analysis.currentShantenDetail.standard);
 
   if (isSpecialChiitoi) {
+    const isBestTermOrHonor = isHonor(best.discard) || isTerminal(best.discard);
     return {
       tag: '七対子ルート',
       tone: 'info',
       title: `対子が多い手牌 — ${bestLabel}切りで七対子を意識`,
-      body: `通常手より七対子の方が速い形です。5ブロックではなく「7つの対子」を目標に、重なりやすく出やすい字牌・端牌を残して${bestLabel}から整理しましょう（有効牌${best.ukeireCount}枚）。`,
+      body: isBestTermOrHonor
+        ? `通常手より七対子の方が速い形です。5ブロックではなく「7つの対子」を目標に、残り枚数や待ちの質を踏まえて${bestLabel}から整理しましょう（有効牌${best.ukeireCount}枚）。`
+        : `通常手より七対子の方が速い形です。七対子では通常手と逆に、危険で出にくい中張牌（${bestLabel}）から先に切り、出やすく安全な字牌・端牌（1・9）を残すのが現代麻雀のセオリーです（有効牌${best.ukeireCount}枚）。`,
       askPrompt: '七対子を狙うときの残す牌の選び方を教えてください',
     };
   }

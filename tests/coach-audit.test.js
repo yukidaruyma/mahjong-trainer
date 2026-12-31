@@ -739,6 +739,58 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   assert.ok(tipSafeKeep && tipSafeKeep.tag === '危険牌の先切り' && tipSafeKeep.title.includes('2萬'), `危険牌の先切りワンポイントが出るべき: ${JSON.stringify(tipSafeKeep)}`);
   const ansSakigiri = answerLocalQuestion('危険牌の先切りとは？', penchanAna, null, { handTiles: penchanHand.tiles });
   assert.ok(ansSakigiri.includes('安全牌') && ansSakigiri.includes('先に切り'), `危険牌の先切り用語解説が返るべき: ${ansSakigiri}`);
+
+  // 51. 七対子1シャンテン・テンパイで中張牌(5p等)を先に切り、出やすく安全な字牌(西)・端牌(1m)を残すこと
+  const chiiTen = parseHandString('1199m22588p3377s3z'); // 5p vs 3z → 5p切り西単騎が最善
+  const chiiTenAna = analyzeHand14(chiiTen.counts, { doraIds: [18], seatWind: 27, roundWind: 27 });
+  assert.equal(chiiTenAna.bestCandidate.discard, 13, '七対子テンパイ(5p vs 3z)は5筒(13)切り西単騎が1位であるべき');
+  const chiiTenExp = explainAnalysis(chiiTenAna, null, { handTiles: chiiTen.tiles, doraIndicator: 26, turn: 8 });
+  assert.ok(chiiTenExp.includes('5筒') && chiiTenExp.includes('字牌・端牌'), `七対子解説が中張先切り・字牌端牌残しを説明すべき: ${chiiTenExp}`);
+
+  // 52. 守備：壁＋自身4枚見えの完全壁(96点)＆リーチ宣言牌の筋(モロ引っ掛け微警戒)
+  const oppMH = { name: '上家', isRiichi: true, isDealer: false, seatWind: 30, riichiTileId: 3, genbutsuSet: new Set([3]) }; // 4m宣言牌
+  const oppEarly = { name: '上家', isRiichi: true, isDealer: false, seatWind: 30, riichiTileId: 27, genbutsuSet: new Set([3, 27]) }; // 4mは早期切り
+  const visMH = emptyCounts();
+  const s7mMH = evaluateTileSafetyAgainst(6, oppMH, visMH);       // 7m (宣言牌4mのモロ引っ掛け筋)
+  const s7mEarly = evaluateTileSafetyAgainst(6, oppEarly, visMH); // 7m (通常スジ)
+  assert.ok(s7mMH.score < s7mEarly.score && s7mMH.reason.includes('モロ引っ掛け'), `宣言牌の筋はモロ引っ掛け微警戒になるべき: ${JSON.stringify(s7mMH)}`);
+  const visFullWall = emptyCounts();
+  visFullWall[11] = 4; // 3pが4枚見え
+  visFullWall[9] = 4;  // 1p自身も4枚見え
+  const s1pFullWall = evaluateTileSafetyAgainst(9, oppEarly, visFullWall);
+  assert.equal(s1pFullWall.label, '完全壁');
+  assert.ok(s1pFullWall.score >= 95);
+
+  // 53. 終盤残り山僅か(wallRemaining=6)＆オーラストップ目の役ありテンパイはダマテン有力、オーラストップ1シャンテン対リーチはベタオリ
+  const goodTen = parseHandString('45m123456p225789s');
+  const goodTenAna = analyzeHand14(goodTen.counts);
+  const rdEndgame = evaluateRiichiDecision(goodTenAna.bestCandidate, {
+    doraCount: 0,
+    hasNaturalYaku: true,
+    allWaitsHaveYaku: true,
+    opponentRiichiCount: 0,
+    wallRemaining: 6,
+  });
+  assert.equal(rdEndgame.recommend, 'DAMA', '残り山6枚の終盤役ありテンパイはダマテン有力であるべき');
+  const rdAllLastTop = evaluateRiichiDecision(goodTenAna.bestCandidate, {
+    doraCount: 0,
+    hasNaturalYaku: true,
+    allWaitsHaveYaku: true,
+    opponentRiichiCount: 0,
+    isAllLast: true,
+    myRank: 1,
+    topLead: 3500,
+  });
+  assert.equal(rdAllLastTop.recommend, 'DAMA', 'オーラストップ目の役ありテンパイはダマテン逃げ切り有力であるべき');
+
+  // 54. chosenDiscardId が5位以下でも buildSituationContextText の厳密差分セクションに必ず含まれること
+  const worstTile = penchanAna.candidates[penchanAna.candidates.length - 1].discard;
+  const ctxChosenWorst = buildSituationContextText(penchanAna, worstTile, {
+    handTiles: penchanHand.tiles,
+    doraIndicator: 21,
+    turn: 6,
+  });
+  assert.ok(ctxChosenWorst.includes('【ユーザーが選んだ打牌】'), '5位以下の選択牌でもGemini差分セクションに含まれるべき');
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

@@ -85,6 +85,7 @@ export class Match4Engine {
         genbutsuSet: new Set(),
         isRiichi: false,
         riichiTurn: null,
+        riichiTileId: null,
         ippatsuAvailable: false,
         justCalled: false,
         forbiddenDiscardIds: new Set(),
@@ -341,12 +342,22 @@ export class Match4Engine {
       }
     }
 
+    const isAllLast = this.roundIndex + 1 >= this.totalRounds;
+    const rankings = this.getRankings();
+    const myRankIdx = rankings.findIndex((r) => r.seat === 0);
+    const myRank = myRankIdx >= 0 ? myRankIdx + 1 : 2;
+    const topLead = myRank === 1 ? this.scores[0] - rankings[1].score : this.scores[0] - rankings[0].score;
+
     this.playerPushFold = evaluatePushFold(this.playerAnalysis, threats, this.playerSafetyMap, {
       isDealer: p.isDealer,
       doraCount,
       turn: this.turnNumber,
       isRiichi: p.isRiichi,
       isMenzen: p.openMelds.length === 0,
+      wallRemaining: this.wall.length,
+      isAllLast,
+      myRank,
+      topLead,
     });
 
     // すでにリーチ中の場合、推奨打牌は必ずツモ牌（ツモ切りのみ合法）に揃える
@@ -417,6 +428,10 @@ export class Match4Engine {
           opponentRiichiCount: threats.filter((t) => t.isRiichi).length,
           isDealer: p.isDealer,
           isFuriten: willBeFuriten,
+          wallRemaining: this.wall.length,
+          isAllLast,
+          myRank,
+          topLead,
         });
       }
     } else {
@@ -567,6 +582,7 @@ export class Match4Engine {
     if (declareRiichi) {
       p.isRiichi = true;
       p.riichiTurn = p.discards.length + 1;
+      p.riichiTileId = tile.id;
       p.ippatsuAvailable = true;
       this.scores[seat] -= 1000;
       this.riichiSticks++;
@@ -612,6 +628,7 @@ export class Match4Engine {
           // リーチ宣言牌がロンされた場合はリーチ不成立（供託1,000点を取り消す）
           if (declareRiichi) {
             p.isRiichi = false;
+            p.riichiTileId = null;
             p.ippatsuAvailable = false;
             this.scores[seat] += 1000;
             this.riichiSticks = Math.max(0, this.riichiSticks - 1);
@@ -797,6 +814,7 @@ export class Match4Engine {
       if (claim.declareRiichiOnDiscard) {
         const dp = this.players[claim.discarder];
         dp.isRiichi = false;
+        dp.riichiTileId = null;
         dp.ippatsuAvailable = false;
         this.scores[claim.discarder] += 1000;
         this.riichiSticks = Math.max(0, this.riichiSticks - 1);
@@ -818,6 +836,7 @@ export class Match4Engine {
           if (claim.declareRiichiOnDiscard) {
             const dp = this.players[claim.discarder];
             dp.isRiichi = false;
+            dp.riichiTileId = null;
             dp.ippatsuAvailable = false;
             this.scores[claim.discarder] += 1000;
             this.riichiSticks = Math.max(0, this.riichiSticks - 1);
