@@ -674,8 +674,11 @@ export function analyzeHand14(counts14, options = {}) {
       shanten: ukeire.shanten,
     });
 
-    // 副露済みテンパイ時に「どの待ち牌でも役なし（アガれない）」かどうかを厳密判定
+    // 副露済みテンパイ時に「役なし（全待ち不可）」または「片アガリ（一部待ちのみ役あり）」かを厳密判定
     let isOpenNoYaku = false;
+    let isOpenKataAgari = false;
+    let validWaitCount = null;
+    let validWaitKinds = null;
     if (actualFixedMelds > 0 && ukeire.shanten === 0 && openMelds.length > 0 && ukeire.ukeireTiles.length > 0) {
       const simpleOpen = openMelds.map((m) => ({
         type: m.type === 'pon' || m.type === 'koutsu' ? 'koutsu' : 'shuntsu',
@@ -683,7 +686,8 @@ export function analyzeHand14(counts14, options = {}) {
       }));
       const activeWaits = ukeire.ukeireTiles.filter((u) => u.remaining > 0);
       const checkWaits = activeWaits.length > 0 ? activeWaits : ukeire.ukeireTiles;
-      let anyWaitHasYaku = false;
+      let vKinds = 0;
+      let vTiles = 0;
       for (const w of checkWaits) {
         counts14[w.id]++;
         const ev = evaluateWinningHand(counts14, {
@@ -697,16 +701,23 @@ export function analyzeHand14(counts14, options = {}) {
         });
         counts14[w.id]--;
         if (ev.isValid) {
-          anyWaitHasYaku = true;
-          break;
+          vKinds++;
+          vTiles += w.remaining;
         }
       }
-      isOpenNoYaku = !anyWaitHasYaku;
+      isOpenNoYaku = vKinds === 0;
+      isOpenKataAgari = vKinds > 0 && vKinds < checkWaits.length;
+      validWaitCount = vTiles;
+      validWaitKinds = vKinds;
     }
 
     const lookahead = computeLookahead
       ? evaluateLookahead(counts14, ukeire.ukeireTiles, totalVisible, ukeire.shanten, actualFixedMelds)
       : { goodWaitRate: null, avgNextUkeire: null, waitQuality: null };
+    if (isOpenKataAgari && ukeire.shanten === 0) {
+      lookahead.waitQuality = `片アガリ(役あり残${validWaitCount}枚)`;
+      lookahead.goodWaitRate = (validWaitKinds >= 2 && validWaitCount >= 5) || validWaitCount >= 6 ? 1 : 0;
+    }
 
     const discardedStrength = getIsolatedTileStrength(d, doraIds, seatWind, roundWind);
     const lostNormalDora = doraIds.includes(d) ? 1 : 0;
@@ -732,6 +743,8 @@ export function analyzeHand14(counts14, options = {}) {
       isDoraDiscard,
       doraLossCount,
       isOpenNoYaku,
+      isOpenKataAgari,
+      validWaitCount,
       discardedStrength,
     });
   }
@@ -749,7 +762,7 @@ export function analyzeHand14(counts14, options = {}) {
     const goodWaitScore = c.goodWaitRate !== null ? c.goodWaitRate * 18 : 0;
     const lookaheadScore = c.avgNextUkeire !== null ? c.avgNextUkeire * 0.45 : 0;
     const doraPenalty = -14 * (c.doraLossCount || 0);
-    const openNoYakuPenalty = c.isOpenNoYaku ? -350 : 0;
+    const openNoYakuPenalty = c.isOpenNoYaku ? -350 : c.isOpenKataAgari ? -28 : 0;
     const blockBonus = c.blocksAfter.blockStatus === 'ideal' ? 2.5 : 0;
     // すでに両面等が揃った6ブロック1シャンテンから不要な愚形ターツ（12/89ペンチャン・24/68カンチャン等）を払う場合、
     // 受け入れ・役が同条件なら「危険度の高い内側の牌を先切りして端寄りの安全牌を手元に残す（危険牌の先切り）」を優先する

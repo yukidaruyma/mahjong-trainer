@@ -421,6 +421,8 @@ export function explainAnalysis(analysis, chosenDiscardId = null, context = {}) 
   }
   if (best.isOpenNoYaku && best.shanten === 0) {
     lines.push('**【役なしテンパイ注意】** 副露済みで現在の待ち牌にアガリ役がありません。タンヤオ・役牌・混一色など役が付く形への組み替えを検討してください。');
+  } else if (best.isOpenKataAgari && best.shanten === 0) {
+    lines.push(`**【片アガリ注意】** 副露済みのため一部の待ち牌では役が付かずアガれません（役あり待ち：残り${best.validWaitCount}枚）。アガリ役が成立する方の待ちを意識しましょう。`);
   }
   if (m4 && (m4.isFuriten || m4.willBeFuriten) && best.shanten === 0) {
     lines.push('**【フリテン注意】** 待ち牌が自分の河にある（または見逃し済み）ため、他家からロンできません（ツモ和了のみ）。');
@@ -2189,6 +2191,8 @@ export function buildSituationContextText(analysis, chosenDiscardId = null, cont
               : '';
           const yakuStr = c.isOpenNoYaku
             ? ', ⚠副露役なし'
+            : c.isOpenKataAgari
+            ? `, ⚠副露片アガリ(役あり残${c.validWaitCount}枚)`
             : c.yakuPotential?.length > 0
             ? `, 見込める要素:${c.yakuPotential.join('・')}`
             : '';
@@ -2585,6 +2589,15 @@ export function generateOnePointAdvice(analysis, context = {}) {
         title: `${bestLabel}切りはテンパイですが「役なし」でアガれません`,
         body: '副露済みで現在の待ち牌にアガリ役が成立していません。タンヤオ・役牌・混一色など役が付く形への組み替えを検討しましょう。',
         askPrompt: '役なしテンパイからどうやって役を作れば良いですか？',
+      };
+    }
+    if (best.isOpenKataAgari) {
+      return {
+        tag: '片アガリ注意',
+        tone: 'warn',
+        title: `${bestLabel}切りでテンパイですが「片アガリ」（役あり残${best.validWaitCount}枚）`,
+        body: '副露済みのため一部の待ち牌では役が付かず和了できません（フリテンにも注意）。役が成立する牌でのアガリか、より強い形への手変わりを意識しましょう。',
+        askPrompt: '片アガリのときは何に気をつけて打てば良いですか？',
       };
     }
     if (m4 && m4.riichiAdvice) {

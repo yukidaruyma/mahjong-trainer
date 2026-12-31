@@ -403,13 +403,40 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
   const hasDealerRiichi = riichiThreats.some((t) => t.isDealer);
   const best = analysis.bestCandidate;
 
-  // 安全度順ランキング
+  // 安全度順ランキング（同安全度ならシャンテン・有効牌を維持できる「形を壊さない完全上位互換の安全牌」を優先！）
+  const candByDiscard = new Map((analysis.candidates || []).map((c) => [c.discard, c]));
   const safestDiscards = [...safetyMap.entries()]
-    .map(([id, info]) => ({ id, ...info }))
-    .sort((a, b) => b.score - a.score);
+    .map(([id, info]) => {
+      const c = candByDiscard.get(id);
+      return {
+        id,
+        ...info,
+        _shanten: c ? c.shanten : 99,
+        _ukeire: c ? c.ukeireCount : -1,
+      };
+    })
+    .sort((a, b) => b.score - a.score || a._shanten - b._shanten || b._ukeire - a._ukeire);
 
   const safest = safestDiscards[0];
   const bestSafety = safetyMap.get(best.discard) || { score: 50, label: '' };
+
+  // 安全牌（score >= 70）で現在のシャンテンを維持できる「回し打ち」候補を探索
+  const findSafeKeepCandidate = (targetSh, minSafety = 70, minUkeire = 1) => {
+    let pick = null;
+    for (const c of analysis.candidates || []) {
+      if (c.shanten !== targetSh || c.isOpenNoYaku || c.ukeireCount < minUkeire) continue;
+      const sf = safetyMap.get(c.discard);
+      if (!sf || sf.score < minSafety) continue;
+      if (
+        !pick ||
+        sf.score > pick.safety.score ||
+        (sf.score === pick.safety.score && c.ukeireCount > pick.cand.ukeireCount)
+      ) {
+        pick = { cand: c, safety: sf };
+      }
+    }
+    return pick;
+  };
 
   if (isRiichi) {
     return {
@@ -475,11 +502,19 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
         recommendedDiscard = safest.id;
       }
     } else if (riichiThreats.length >= 2 && !isGoodWait && doraCount < 2 && bestSafety.score < 70) {
-      const safeWord = safest.score >= 52 ? '安全牌' : '手牌の中で最もマシな牌';
-      stance = 'BETAORI';
-      stanceLabel = 'ベタオリ推奨（2人リーチ対愚形）';
-      summary = `2人からリーチがかかっており放銃リスクが倍増しています。愚形・安手テンパイから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスのため、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）からオリるのが賢明です。`;
-      recommendedDiscard = safest.id;
+      const safeTenpai = findSafeKeepCandidate(0, 80, 1);
+      if (safeTenpai) {
+        stance = 'MAWASHI';
+        stanceLabel = '安全にテンパイ維持（対2人リーチ）';
+        summary = `2人リーチ相手ですが、**${tileToShortLabel(safeTenpai.cand.discard)}（${safeTenpai.safety.label}）** なら安全にテンパイ（残り${safeTenpai.cand.ukeireCount}枚）を維持できます。危険牌を押さず安全に構えましょう。`;
+        recommendedDiscard = safeTenpai.cand.discard;
+      } else {
+        const safeWord = safest.score >= 52 ? '安全牌' : '手牌の中で最もマシな牌';
+        stance = 'BETAORI';
+        stanceLabel = 'ベタオリ推奨（2人リーチ対愚形）';
+        summary = `2人からリーチがかかっており放銃リスクが倍増しています。愚形・安手テンパイから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスのため、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）からオリるのが賢明です。`;
+        recommendedDiscard = safest.id;
+      }
     } else if (isGoodWait || highValue || bestSafety.score >= 70) {
       stance = 'PUSH';
       stanceLabel = '押し推奨（テンパイ勝負）';
@@ -501,7 +536,8 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     }
   } else if (sh === 1) {
     // イーシャンテン
-    if (isAllLast && myRank === 1 && topLead >= 4000 && bestSafety.score < 70) {
+    const safeMawashi1 = findSafeKeepCandidate(1, 70, 8);
+    if (isAllLast && myRank === 1 && topLead >= 4000 && bestSafety.score < 70 && (!safeMawashi1 || safeMawashi1.safety.score < 95)) {
       stance = 'BETAORI';
       stanceLabel = 'ベタオリ推奨（オーラス・トップ逃げ切り）';
       summary = `オーラスでトップ目のため、1シャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押して放銃逆転されるリスクを避けるのが最優先です。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう。`;
@@ -511,6 +547,11 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
       stanceLabel = isGoodWait ? '安全に押し（好形1シャンテン）' : '安全牌切り（1シャンテン維持）';
       summary = `最善の ${tileToShortLabel(best.discard)} は安全度が高め（${bestSafety.label}）なので、リスクを抑えながらテンパイを目指せます。`;
       recommendedDiscard = best.discard;
+    } else if (safeMawashi1) {
+      stance = 'MAWASHI';
+      stanceLabel = '安全牌で回し打ち（1シャンテン維持）';
+      summary = `牌効率最善の ${tileToShortLabel(best.discard)}（${bestSafety.label}）は危険ですが、**${tileToShortLabel(safeMawashi1.cand.discard)}（${safeMawashi1.safety.label}）** ならリスクを抑えつつ1シャンテン（有効牌${safeMawashi1.cand.ukeireCount}枚）を維持できます。`;
+      recommendedDiscard = safeMawashi1.cand.discard;
     } else if (highValue && isGoodWait && turn <= 12 && wallRemaining > 12 && riichiThreats.length === 1) {
       const safeWord = safest.score >= 52 ? '安全牌' : '比較的安全な牌';
       stance = 'MAWASHI';

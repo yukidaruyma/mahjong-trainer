@@ -818,6 +818,45 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   assert.ok(ansWindQ.includes('南家') && ansWindQ.includes('東場'), `自風・場風質問に正確に回答すべき: ${ansWindQ}`);
   const ansLeftSh = answerLocalQuestion('あと何枚でテンパイ？', penchanAna, null, { handTiles: penchanHand.tiles });
   assert.ok(ansLeftSh.includes('1向聴') || ansLeftSh.includes('イーシャンテン'), `あと何枚でテンパイ質問にシャンテン数を返すべき: ${ansLeftSh}`);
+
+  // 57. ベタオリで同安全度の現物が2枚あるとき「面子を壊さない現物」を優先選択すること
+  const eqSafeHand = parseHandString('234m14p269s158p77s3z');
+  const eqSafeAna = analyzeHand14(eqSafeHand.counts, { seatWind: 28, roundWind: 27 });
+  const oppEq = { name: '上家', isRiichi: true, isDealer: false, seatWind: 30, genbutsuSet: new Set([1, 29]) }; // 2m(面子破壊)と3z(孤立)が現物
+  const eqSafeMap = evaluateHandSafety([...new Set(eqSafeHand.ids)], [oppEq], emptyCounts());
+  const pfEq = evaluatePushFold(eqSafeAna, [oppEq], eqSafeMap, { doraCount: 0, turn: 10 });
+  assert.equal(pfEq.recommendedDiscard, 29, '同安全度100%の現物が2枚あるなら面子を壊さない西(29)を選ぶべき');
+
+  // 58. 1シャンテン対リーチで「牌効率1位(2m)は危険だが2位(1m)が現物で16枚1シャンテン維持」なら安全牌回し打ち(MAWASHI)になること
+  const oppMawashi = { name: '上家', isRiichi: true, isDealer: false, seatWind: 30, genbutsuSet: new Set([0]) }; // 1mが現物
+  const mawashiMap = evaluateHandSafety([...new Set(penchanHand.ids)], [oppMawashi], emptyCounts());
+  const pfMawashi = evaluatePushFold(penchanAna, [oppMawashi], mawashiMap, { doraCount: 0, turn: 9 });
+  assert.equal(pfMawashi.stance, 'MAWASHI');
+  assert.equal(pfMawashi.recommendedDiscard, 0, '現物1m切りで16枚1シャンテン維持できる回し打ちを推奨すべき');
+
+  // 59. 副露テンパイの片アガリ（1-4m待ちで1m役なし・4mタンヤオ）を正確に検出して片アガリ警告を出すこと
+  const openKataMelds = [{ type: 'chi', tiles: [{ id: 20 }, { id: 21 }, { id: 22 }] }]; // 345s
+  const openKataHand = parseHandString('23m456p67888s9p');
+  const openKataAna = analyzeHand14(openKataHand.counts, { fixedMelds: 1, openMelds: openKataMelds, seatWind: 28, roundWind: 27 });
+  const kataCut9p = openKataAna.candidates.find((c) => c.discard === 17);
+  assert.equal(kataCut9p.isOpenKataAgari, true, '副露1-4m片アガリは isOpenKataAgari=true になるべき');
+  assert.ok(kataCut9p.waitQuality.includes('片アガリ'), `waitQualityに片アガリ表示が必要: ${kataCut9p.waitQuality}`);
+  const kataTip = generateOnePointAdvice(openKataAna, {
+    handTiles: openKataHand.tiles,
+    doraIndicator: 0,
+    turn: 9,
+    match4: {
+      phase: 'player_turn',
+      meldCounts: [1, 0, 0, 0],
+      openMelds: openKataMelds,
+      riichiFlags: [false, false, false, false],
+      threats: [],
+      safetyMap: new Map(),
+      pushFold: null,
+      pendingClaim: null,
+    },
+  });
+  assert.ok(kataTip && kataTip.tag === '片アガリ注意', `副露片アガリ時は片アガリ注意ワンポイントを出すべき: ${JSON.stringify(kataTip)}`);
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {
