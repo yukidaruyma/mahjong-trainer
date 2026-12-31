@@ -210,6 +210,29 @@ export class Match4View {
       `;
     }
 
+    if (ld.wastedRedFive) {
+      return `
+        <div class="prev-eval-card is-warn">
+          <div class="flex-between">
+            <div class="prev-eval-tiles">
+              <div class="prev-eval-col">
+                <span class="prev-eval-label">1つ前の打牌（${ld.turn}巡目）</span>
+                <div class="flex-row">
+                  ${renderTileSvg(ld.tileId, { isRed: true, size: 'sm', isDora: ld.tileId === this.game.doraId })}
+                  <div>
+                    <strong>${tileToShortLabel(ld.tileId, true)}切り</strong>
+                    <span class="pill" style="margin-left:4px;">赤ドラ損注意</span>
+                    <div class="muted-text" style="font-size:12px;">通常${tileToShortLabel(ld.tileId)}が残っているため、通常5から切って赤5を残すのが得でした</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-xs" data-m4-eval-prev>この1打をAI評価</button>
+          </div>
+        </div>
+      `;
+    }
+
     const chosen = ld.analysis.candidates.find((c) => c.discard === ld.tileId);
     const best = ld.analysis.bestCandidate;
     if (!chosen || !best) return '';
@@ -795,6 +818,10 @@ export class Match4View {
       const snapTurn = this.game.turnNumber;
       const snapMatch4 = this.buildMatch4CoachPayload();
       const wasRiichiBefore = p.isRiichi;
+      const wastedRedFive =
+        !wasRiichiBefore &&
+        Boolean(snapTile?.isRed) &&
+        p.hand.some((t, i) => i !== idx && t.id === snapTile.id && !t.isRed);
       this.selectedIndex = null;
       if (this.game.playerDiscard(idx)) {
         if (snapTile && snapAnalysis) {
@@ -825,6 +852,7 @@ export class Match4View {
             tileId: snapTile.id,
             isRed: snapTile.isRed,
             wasRiichiBefore,
+            wastedRedFive,
             analysis: snapAnalysis,
             context: {
               handTiles: snapHand,

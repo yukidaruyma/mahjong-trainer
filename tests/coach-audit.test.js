@@ -432,6 +432,64 @@ test('coach全場面検証: リーチ中・空テン・七対子・役なしア�
   const ansKuikaeWithPrev = answerLocalQuestion('何で6萬はだめなの？', kuikaeAna, null, kuikaeWithPrevCtx);
   assert.ok(ansKuikaeWithPrev.includes('食い替え禁止'), `前巡に6萬があっても現巡の食い替え禁止を優先して答えるべき: ${ansKuikaeWithPrev}`);
   assert.equal(ansKuikaeWithPrev.includes('直前の 6巡目'), false);
+
+  // 29. 鳴きプロンプト中に「有効牌」「役」「候補比較」等を聞いても前巡の古い14枚候補を出さないこと＆Geminiコンテキストにも混ぜないこと
+  const staleAna = analyzeHand14(parseHandString('23m45p67s123s89m336z').counts);
+  const claimOnlyCtx = {
+    handTiles: parseHandString('23m45p67s123s89m33z').tiles,
+    doraIndicator: 0,
+    turn: 6,
+    match4: {
+      roundTitle: '東1局',
+      wallRemaining: 50,
+      scores: [25000, 25000, 25000, 25000],
+      playerNames: ['あなた', '下家', '対面', '上家'],
+      riichiFlags: [false, false, false, false],
+      meldCounts: [0, 0, 0, 0],
+      openMelds: [],
+      threats: [],
+      safetyMap: new Map(),
+      pendingClaim: {
+        discarder: 1,
+        tile: { id: 29, isRed: false },
+        canRon: false,
+        ponOption: { type: 'pon', targetTileId: 29 },
+        chiOptions: [],
+        callAdvice: { recommend: 'SKIP', label: 'スルー推奨（門前重視）', reason: 'オタ風の西なので門前リーチを目指しましょう。' },
+      },
+    },
+  };
+  for (const cq of ['有効牌（嬉しいツモ）を教えて', '何の役を狙うべき？', '他の候補トップ5を比較して']) {
+    const cAns = answerLocalQuestion(cq, staleAna, null, claimOnlyCtx);
+    assert.equal(cAns.includes('發切り'), false, `鳴き中に前巡の發切りを出してはいけない: ${cAns}`);
+    assert.ok(cAns.includes('鳴き・ロン判断'));
+  }
+  const claimGem = buildSituationContextText(staleAna, null, claimOnlyCtx);
+  assert.equal(claimGem.includes('發切り (6z)'), false, '鳴き中のGeminiコンテキストに前巡の打牌候補を混ぜないこと');
+
+  // 30. 通常5があるのに赤5を切ったとき「最善手」と褒めず「赤ドラ注意」を返すこと
+  const gRed = new Match4Engine({ totalRounds: 4 });
+  const pRed = gRed.players[0];
+  pRed.hand = [
+    ...parseHandString('234p678p123s678s').tiles.map((t, i) => ({ ...t, uid: 10 + i })),
+    { id: 4, isRed: false, uid: 90 },
+    { id: 4, isRed: true, uid: 91 },
+  ];
+  pRed.openMelds = [];
+  pRed.isRiichi = false;
+  gRed.doraIndicator = { id: 0, isRed: false, uid: 999 };
+  gRed.doraId = 1;
+  gRed.phase = 'player_turn';
+  gRed.computePlayerCoachData();
+  const red5Idx = pRed.hand.findIndex((t) => t.id === 4 && t.isRed);
+  gRed.playerDiscard(red5Idx);
+  assert.ok(gRed.lastTurnFeedback.text.includes('赤ドラ注意'), `通常5ありで赤5切りは赤ドラ注意を出すべき: ${gRed.lastTurnFeedback.text}`);
+
+  // 31. 「一発とは？」「三暗刻とは？」「四暗刻とは？」「今何シャンテン？」が牌名や別用語に誤爆しないこと
+  assert.ok(answerLocalQuestion('一発とは？', normalAna, null, { handTiles: normalHand.tiles }).includes('一発（イッパツ'));
+  assert.ok(answerLocalQuestion('三暗刻とは？', normalAna, null, { handTiles: normalHand.tiles }).includes('三暗刻（サンアンコウ'));
+  assert.ok(answerLocalQuestion('四暗刻とは？', normalAna, null, { handTiles: normalHand.tiles }).includes('四暗刻（スーアンコウ'));
+  assert.ok(answerLocalQuestion('今何シャンテン？', normalAna, null, { handTiles: normalHand.tiles }).includes('シャンテン'));
 });
 
 test('coach全場面検証: 12試合ランダム対局の全手番＋全何切る30問で先生のワンポイント＆回答に矛盾ゼロ', () => {

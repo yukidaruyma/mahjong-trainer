@@ -499,8 +499,16 @@ export class Match4Engine {
     const threats = this.getThreatsFor(0);
     const chosenCand = this.playerAnalysis.candidates.find((c) => c.discard === tile.id);
     const safety = this.playerSafetyMap.get(tile.id);
+    // 通常5があるのに赤5を切ってしまった場合の誤切り検出
+    const wastedRedFive =
+      !p.isRiichi && tile.isRed && p.hand.some((t, i) => i !== idx && t.id === tile.id && !t.isRed);
 
-    if (threats.length > 0 && !p.isRiichi) {
+    if (wastedRedFive) {
+      this.lastTurnFeedback = {
+        type: 'warn',
+        text: `赤ドラ注意：手牌に通常の${tileToShortLabel(tile.id)}があるのに赤5を切ってしまいました。同じ5を切るなら通常5から切り、赤5を残すと打点が＋1翻アップします。`,
+      };
+    } else if (threats.length > 0 && !p.isRiichi) {
       this.matchStats.pushFoldChecks++;
       const pf = this.playerPushFold;
       if (pf.stance === 'BETAORI') {

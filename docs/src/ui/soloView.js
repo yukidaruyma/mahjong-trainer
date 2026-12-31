@@ -200,20 +200,24 @@ export class SoloTrainer {
 
   pushCoachContext(chosenDiscardId = null, announce = false, openDrawer = false, autoAsk = null) {
     const reviewItem = this.reviewIndex !== null ? this.discards[this.reviewIndex] : null;
-    const analysis = reviewItem ? reviewItem.analysisSnapshot : this.analysis;
-    const handTiles = reviewItem ? reviewItem.handSnapshot : this.hand;
+    const lastDisc = this.discards.length > 0 ? this.discards[this.discards.length - 1] : null;
+    const exhaustedUseLast = !reviewItem && this.status === 'exhausted' && lastDisc;
+    const analysis = reviewItem ? reviewItem.analysisSnapshot : exhaustedUseLast ? lastDisc.analysisSnapshot : this.analysis;
+    const handTiles = reviewItem ? reviewItem.handSnapshot : exhaustedUseLast ? lastDisc.handSnapshot : this.hand;
     const chosen = reviewItem ? reviewItem.tile.id : chosenDiscardId;
     const turn = reviewItem ? reviewItem.turn : this.turn;
     const label = reviewItem
       ? `一人麻雀（${reviewItem.turn}巡目の振り返り：${tileToShortLabel(reviewItem.tile.id)}切り）`
+      : this.status === 'exhausted'
+      ? `一人麻雀（18巡終了・振り返り）`
       : `一人麻雀（${this.turn}巡目・${SHANTEN_TEXT(analysis.currentShanten)}）`;
 
-    const lastDisc = this.discards.length > 0 ? this.discards[this.discards.length - 1] : null;
     const lastDiscardPayload = lastDisc
       ? {
           turn: lastDisc.turn,
           tileId: lastDisc.tile.id,
           wasRiichiBefore: Boolean(lastDisc.wasRiichiBefore),
+          wastedRedFive: Boolean(lastDisc.wastedRedFive),
           analysis: lastDisc.analysisSnapshot,
           context: {
             handTiles: lastDisc.handSnapshot,
@@ -375,6 +379,8 @@ export class SoloTrainer {
     const tsumoUidSnapshot = this.tsumoUid;
     const analysisSnapshot = this.analysis;
     const discarded = this.hand.splice(idx, 1)[0];
+    const wastedRedFive =
+      !wasRiichiBefore && discarded.isRed && this.hand.some((t) => t.id === discarded.id && !t.isRed);
     const chosenCand = analysisSnapshot.candidates.find((c) => c.discard === discarded.id);
     const bestCand = analysisSnapshot.bestCandidate;
 
@@ -384,6 +390,7 @@ export class SoloTrainer {
       handSnapshot,
       tsumoUidSnapshot,
       wasRiichiBefore,
+      wastedRedFive,
       isRiichiTile: isRiichiDeclarationTile,
       analysisSnapshot,
       chosenCandidate: chosenCand,
@@ -393,7 +400,13 @@ export class SoloTrainer {
     // フィードバック文生成
     const dLabel = tileToShortLabel(discarded.id, discarded.isRed);
     const bLabel = tileToShortLabel(bestCand.discard);
-    if (chosenCand.grade === 'best') {
+    if (wastedRedFive) {
+      this.lastFeedback = {
+        type: 'warn',
+        text: `赤ドラ注意（${this.turn}巡目）：通常の${tileToShortLabel(discarded.id)}があるのに赤5を切ってしまいました。通常5から切るのが得です。`,
+        reviewTarget: this.discards.length - 1,
+      };
+    } else if (chosenCand.grade === 'best') {
       this.lastFeedback = {
         type: 'good',
         text: `◎ ${this.turn}巡目：${dLabel}切りは最善手！（有効牌 ${chosenCand.ukeireKinds}種${chosenCand.ukeireCount}枚）`,
@@ -605,6 +618,31 @@ export class SoloTrainer {
               </div>
             </div>
             <button type="button" class="btn btn-outline btn-xs" data-review-idx="${this.discards.length - 1}">当時の手牌を見る</button>
+          </div>
+        </div>
+      `;
+    }
+    if (last.wastedRedFive) {
+      return `
+        <div class="prev-eval-card is-warn">
+          <div class="flex-between">
+            <div class="prev-eval-tiles">
+              <div class="prev-eval-col">
+                <span class="prev-eval-label">1つ前の打牌（${last.turn}巡目）</span>
+                <div class="flex-row">
+                  ${renderTileSvg(last.tile.id, { isRed: true, size: 'sm', isDora: last.tile.id === this.doraId })}
+                  <div>
+                    <strong>${tileToShortLabel(last.tile.id, true)}切り</strong>
+                    <span class="pill" style="margin-left:4px;">赤ドラ損注意</span>
+                    <div class="muted-text" style="font-size:12px;">通常${tileToShortLabel(last.tile.id)}が残っているため、通常5から切って赤5を残すのが得でした</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="flex-row">
+              <button type="button" class="btn btn-outline btn-xs" data-review-idx="${this.discards.length - 1}">当時の手牌を見る</button>
+              <button type="button" class="btn btn-primary btn-xs" data-solo-eval-prev>この1打をAI評価</button>
+            </div>
           </div>
         </div>
       `;
