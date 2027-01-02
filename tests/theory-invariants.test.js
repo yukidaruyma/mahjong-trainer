@@ -9,7 +9,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyCounts, parseHandString, tileToShortLabel } from '../src/engine/tiles.js';
 import { analyzeHand14 } from '../src/engine/efficiency.js';
-import { evaluateCallDecision, evaluateTileSafetyAgainst } from '../src/engine/defense.js';
+import {
+  evaluateCallDecision,
+  evaluateHandSafety,
+  evaluatePushFold,
+  evaluateTileSafetyAgainst,
+} from '../src/engine/defense.js';
 import { Match4Engine } from '../src/engine/match4.js';
 import {
   answerLocalQuestion,
@@ -455,4 +460,230 @@ test('鳴き判断(evaluateCallDecision / evaluateBestCallOption)不変条件: �
   });
   assert.ok(claimCtxText.includes('現在のシャンテン数: テンパイ（聴牌）'), `鳴き中は現在13枚のテンパイを表示すべき:\n${claimCtxText}`);
   assert.ok(claimCtxText.includes('赤5萬') && claimCtxText.includes('3-4でチー'), '鳴きコンテキストに赤5表記と候補一覧が含まれるべき');
+});
+
+test('現代麻雀の降り判断(evaluatePushFold / evaluateTileSafetyAgainst / コーチ辞典 / 自動検算)不変条件', () => {
+  // 1. 共通安牌の温存: リーチ者に対する現物が2枚（中張牌5m vs 複数家の現物＆字牌の西）あるとき、
+  //    共通安牌の西を温存し、リーチ者専用の中張牌5mから先に切る！
+  const pCommon = parseHandString('145m268p1479s1234z'); // 2シャンテン以上
+  const anaCommon = analyzeHand14(pCommon.counts);
+  const riichiOpp = {
+    seat: 1,
+    name: '下家',
+    isRiichi: true,
+    isDealer: false,
+    ippatsuAvailable: false,
+    seatWind: 28,
+    riichiTileId: 4,
+    discards: [4, 29],
+    genbutsuSet: new Set([4, 29]), // 5m(4)と西(29)がどちらも現物
+    openMelds: [],
+  };
+  const otherOpp = {
+    seat: 2,
+    name: '対面',
+    isRiichi: false,
+    genbutsuSet: new Set([29]), // 対面も西が現物（西＝共通安牌）
+    openMelds: [],
+  };
+  const visCommon = emptyCounts();
+  visCommon[4] = 2;
+  visCommon[29] = 3;
+  const safeCommon = evaluateHandSafety(
+    [...new Set(pCommon.tiles.map((t) => t.id))],
+    [riichiOpp],
+    visCommon,
+    { doraId: -1, roundWind: 27 }
+  );
+  const pfCommon = evaluatePushFold(anaCommon, [riichiOpp], safeCommon, {
+    handCounts: pCommon.counts,
+    allOpponents: [riichiOpp, otherOpp],
+  });
+  assert.equal(pfCommon.stance, 'BETAORI');
+  assert.equal(pfCommon.recommendedDiscard, 4, '共通安牌の西を温存し、中張牌現物の5萬から先に切ること');
+  assert.ok(pfCommon.betaoriNote.includes('温存'), `共通安牌温存の説明が含まれること: ${pfCommon.betaoriNote}`);
+
+  // 2. 現物0枚のトイツ落とし／アンコ落とし（複数巡しのぎ）:
+  //    手牌に現物がなく、1枚だけの筋2･8(70)と、3枚(暗刻)ある筋3･7(64)があるとき、3巡しのげる暗刻落としを優先！
+  const pDrop = parseHandString('2333m57p1479s1234z'); // 2m(1枚), 3m(3枚)
+  const anaDrop = analyzeHand14(pDrop.counts);
+  const oppNoGen = {
+    seat: 1,
+    name: '下家',
+    isRiichi: true,
+    isDealer: false,
+    ippatsuAvailable: false,
+    seatWind: 28,
+    riichiTileId: 17,
+    discards: [4, 5], // 5m(筋2m=70), 6m(筋3m=64)
+    genbutsuSet: new Set([4, 5]),
+    openMelds: [],
+  };
+  const visDrop = emptyCounts();
+  visDrop[4] = 1;
+  visDrop[5] = 1;
+  visDrop[2] = 3;
+  const safeDrop = evaluateHandSafety(
+    [...new Set(pDrop.tiles.map((t) => t.id))],
+    [oppNoGen],
+    visDrop,
+    { doraId: -1, roundWind: 27 }
+  );
+  const pfDrop = evaluatePushFold(anaDrop, [oppNoGen], safeDrop, {
+    handCounts: pDrop.counts,
+    allOpponents: [oppNoGen],
+  });
+  assert.equal(pfDrop.stance, 'BETAORI');
+  assert.equal(pfDrop.recommendedDiscard, 2, '現物0枚時は3巡しのげる3萬のアンコ落としを優先すること');
+  assert.ok(pfDrop.betaoriNote.includes('アンコ落とし'), `アンコ落とし説明: ${pfDrop.betaoriNote}`);
+
+  // 3. 副露（非門前）のドラ0愚形テンパイ対リーチで無筋中張牌押し → BETAORI！
+  const pOpenGukei = parseHandString('234m57p88s5m123s'); // 11枚(1副露想定): 5m切りで6pカンチャン待ち(愚形)
+  const openMeld = [{ type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] }];
+  const anaOpenGukei = analyzeHand14(pOpenGukei.counts, { openMelds: openMeld, fixedMelds: 1 });
+  const oppRiichiMid = {
+    seat: 1,
+    name: '下家',
+    isRiichi: true,
+    isDealer: false,
+    ippatsuAvailable: false,
+    seatWind: 28,
+    riichiTileId: 30,
+    discards: [30, 26], // 北・9索（8索は9索で筋ではないが、8索を現物にすれば安全牌あり）
+    genbutsuSet: new Set([30, 25]), // 8索(25)が現物
+    openMelds: [],
+  };
+  const safeOpenGukei = evaluateHandSafety(
+    [...new Set(pOpenGukei.tiles.map((t) => t.id))],
+    [oppRiichiMid],
+    emptyCounts(),
+    { doraId: -1, roundWind: 27 }
+  );
+  const pfOpenGukei = evaluatePushFold(anaOpenGukei, [oppRiichiMid], safeOpenGukei, {
+    isMenzen: false,
+    doraCount: 0,
+    handCounts: pOpenGukei.counts,
+  });
+  assert.equal(pfOpenGukei.stance, 'BETAORI', '副露ドラ0愚形テンパイから無筋5m押しはベタオリ推奨');
+  assert.equal(pfOpenGukei.recommendedDiscard, 25, '現物の8索からオリること');
+
+  // 4. 愚形フリテンテンパイ（門前でもロン不可）対リーチで無筋5m押し → BETAORI！
+  const pFuri = parseHandString('234m57p123789s88s5m'); // 5m切りで6pカンチャン(愚形)
+  const anaFuri = analyzeHand14(pFuri.counts);
+  const safeFuri = evaluateHandSafety(
+    [...new Set(pFuri.tiles.map((t) => t.id))],
+    [oppRiichiMid],
+    emptyCounts(),
+    { doraId: -1, roundWind: 27 }
+  );
+  const pfFuri = evaluatePushFold(anaFuri, [oppRiichiMid], safeFuri, {
+    isMenzen: true,
+    isFuriten: true,
+    doraCount: 1,
+    handCounts: pFuri.counts,
+  });
+  assert.equal(pfFuri.stance, 'BETAORI', '愚形フリテンテンパイから無筋押しはベタオリ推奨');
+
+  // 5. オーラス・トップ目（+5,000点リード）の愚形テンパイ対リーチで無筋押し → BETAORI！
+  const pfAllLastTop = evaluatePushFold(anaFuri, [oppRiichiMid], safeFuri, {
+    isMenzen: true,
+    isFuriten: false,
+    doraCount: 1,
+    isAllLast: true,
+    myRank: 1,
+    topLead: 5000,
+    handCounts: pFuri.counts,
+  });
+  assert.equal(pfAllLastTop.stance, 'BETAORI', 'オーラストップ目の愚形テンパイから無筋押しはベタオリ逃げ切り');
+
+  // 6. 序盤（1〜4巡目）の3切りに対する外側1・2安全度アップ＆宣言牌またぎ微警戒
+  const oppEarly3 = {
+    genbutsuSet: new Set([2, 13]), // 3m(序盤切り), 5p(リーチ宣言牌)
+    discards: [2, 30, 29, 13],
+    isRiichi: true,
+    seatWind: 28,
+    riichiTileId: 13, // 5p宣言牌
+    openMelds: [],
+  };
+  const sOut1m = evaluateTileSafetyAgainst(0, oppEarly3, emptyCounts(), { doraId: -1, roundWind: 27 }); // 1m外側
+  const sPlain1s = evaluateTileSafetyAgainst(18, oppEarly3, emptyCounts(), { doraId: -1, roundWind: 27 }); // 1s通常無筋端
+  const sMatagi4p = evaluateTileSafetyAgainst(12, oppEarly3, emptyCounts(), { doraId: -1, roundWind: 27 }); // 4p(5pまたぎ)
+  const sPlain4s = evaluateTileSafetyAgainst(21, oppEarly3, emptyCounts(), { doraId: -1, roundWind: 27 }); // 4s通常無筋456
+  assert.ok(sOut1m.score > sPlain1s.score && sOut1m.label === '外側端', `序盤3切りの外側1m(${sOut1m.score}) > 通常無筋端(${sPlain1s.score})`);
+  assert.ok(sMatagi4p.score < sPlain4s.score, `宣言牌5pのまたぎ4p(${sMatagi4p.score}) < 通常無筋4s(${sPlain4s.score})`);
+
+  // 7. 3副露相手（ほぼテンパイ濃厚）に対して自分が2シャンテン＋最善牌が危険ドラ → 危険牌回避（安全維持でMAWASHI、安全維持不可ならBETAORI）
+  const opp3Melds = {
+    seat: 1,
+    name: '下家',
+    isRiichi: false,
+    isDealer: false,
+    seatWind: 28,
+    discards: [29],
+    genbutsuSet: new Set([29]),
+    openMelds: [
+      { type: 'pon', tiles: [{ id: 31 }, { id: 31 }, { id: 31 }] },
+      { type: 'chi', tiles: [{ id: 0 }, { id: 1 }, { id: 2 }] },
+      { type: 'chi', tiles: [{ id: 6 }, { id: 7 }, { id: 8 }] },
+    ],
+  };
+  const p2sh = parseHandString('5m12p45s79s1234z8p9p6m');
+  const ana2sh = analyzeHand14(p2sh.counts);
+  const best2shSafe = evaluateTileSafetyAgainst(ana2sh.bestCandidate.discard, opp3Melds, emptyCounts(), {
+    doraId: ana2sh.bestCandidate.discard,
+    roundWind: 27,
+  });
+  const safe3m = evaluateHandSafety(
+    [...new Set(p2sh.tiles.map((t) => t.id))],
+    [opp3Melds],
+    emptyCounts(),
+    { doraId: ana2sh.bestCandidate.discard, roundWind: 27 }
+  );
+  const pf3m = evaluatePushFold(ana2sh, [opp3Melds], safe3m, { handCounts: p2sh.counts });
+  assert.ok(best2shSafe.score < 40);
+  assert.notEqual(pf3m.recommendedDiscard, ana2sh.bestCandidate.discard, '3副露相手に2シャンテンから危険牌ドラは切らない');
+  assert.ok(safe3m.get(pf3m.recommendedDiscard).score >= 48, '安全寄りの牌を選ぶこと');
+  assert.ok(pf3m.stance === 'MAWASHI' || pf3m.stance === 'BETAORI');
+
+  // 同シャンテン候補に安全牌が一切ない2シャンテン（全牌が中張無筋）なら明確にBETAORI
+  const p2shAllDanger = parseHandString('24568m24568p2458s'); // 2シャンテン・全牌2〜8無筋
+  const ana2shAllDanger = analyzeHand14(p2shAllDanger.counts);
+  const opp3AllDanger = { ...opp3Melds, discards: [30], genbutsuSet: new Set([30]) };
+  const safe3AllDanger = evaluateHandSafety(
+    [...new Set(p2shAllDanger.tiles.map((t) => t.id))],
+    [opp3AllDanger],
+    emptyCounts(),
+    { doraId: ana2shAllDanger.bestCandidate.discard, roundWind: 27 }
+  );
+  const pf3AllDanger = evaluatePushFold(ana2shAllDanger, [opp3AllDanger], safe3AllDanger, { handCounts: p2shAllDanger.counts });
+  assert.ok(ana2shAllDanger.bestCandidate.shanten >= 2);
+  assert.equal(pf3AllDanger.stance, 'BETAORI', '3副露相手に2シャンテンで安全維持牌がなければ守備重視(BETAORI)');
+
+  // 8. 新規用語辞典（共通安牌・トイツ落とし・親リーチ）と auditCoachReply Check #8（ベタオリ局面での無筋押し誤推奨検出）
+  const g1 = answerLocalQuestion('共通安牌とは？', anaCommon, null, { handTiles: pCommon.tiles });
+  const g2 = answerLocalQuestion('トイツ落としとは？', anaCommon, null, { handTiles: pCommon.tiles });
+  const g3 = answerLocalQuestion('親リーチにはどう対応する？', anaCommon, null, { handTiles: pCommon.tiles });
+  assert.ok(g1.includes('温存'), '共通安牌の解説を返すこと');
+  assert.ok(g2.includes('2〜3巡しのぎ'), 'トイツ落としの解説を返すこと');
+  assert.ok(g3.includes('1.5倍'), '親リーチ解説を返すこと');
+
+  const badPushInBetaori = 'ここは5萬を押しましょう！5萬切りで攻めるのが有利です。';
+  const auditPush = auditCoachReply(
+    badPushInBetaori,
+    anaOpenGukei,
+    {
+      handTiles: pOpenGukei.tiles,
+      match4: {
+        meldCounts: [1, 0, 0, 0],
+        openMelds: openMeld,
+        riichiFlags: [false, true, false, false],
+        threats: [oppRiichiMid],
+        safetyMap: safeOpenGukei,
+        pushFold: pfOpenGukei,
+      },
+    },
+    'ここは押すべき？オリるべき？'
+  );
+  assert.equal(auditPush.ok, false, 'ベタオリ推奨局面で危険無筋押しを勧める誤回答を自動検算で検出すること');
+  assert.ok(auditPush.violations.some((v) => v.includes('ベタオリ推奨局面')));
 });

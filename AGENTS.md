@@ -64,7 +64,7 @@
    - `public/index.html` の `./styles.css?v=N` と `./src/ui/app.js?v=N`
    - `public/sw.js` の `CACHE_NAME = 'janri-mahjong-vN'`
    - `src/ui/app.js` の `janri_sw_reloaded_vN`
-   （現在 `v34` → 次回変更時は `v35` へ揃えて更新）
+   （現在 `v35` → 次回変更時は `v36` へ揃えて更新）
 3. **常設品質ゲートの全通過確認**:
    ```bash
    npm run verify

@@ -224,6 +224,29 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
     }
   }
 
+  // 序盤（1〜4巡目）の早切り外側牌判定（3切り→1･2、7切り→8･9、2切り→1、8切り→9 は通常無筋より安全寄り）
+  const earlyDiscards = (opponent.discards || []).slice(0, 4).map((d) => (typeof d === 'number' ? d : d.tile?.id ?? d.id));
+  const earlySuitNums = new Set(
+    earlyDiscards
+      .filter((id) => id !== undefined && !isHonor(id) && getSuit(id) === getSuit(tileId))
+      .map((id) => getNumber(id))
+  );
+  const isEarlyOutside =
+    (num === 1 && (earlySuitNums.has(2) || earlySuitNums.has(3))) ||
+    (num === 2 && earlySuitNums.has(3)) ||
+    (num === 9 && (earlySuitNums.has(8) || earlySuitNums.has(7))) ||
+    (num === 8 && earlySuitNums.has(7));
+
+  // リーチ宣言牌のまたぎ無筋判定（宣言牌と同スートで距離1〜2の無筋は放銃率がわずかに高い）
+  const isRiichiMatagi =
+    opponent.isRiichi &&
+    opponent.riichiTileId !== null &&
+    opponent.riichiTileId !== undefined &&
+    !isHonor(opponent.riichiTileId) &&
+    getSuit(opponent.riichiTileId) === getSuit(tileId) &&
+    Math.abs(getNumber(opponent.riichiTileId) - num) >= 1 &&
+    Math.abs(getNumber(opponent.riichiTileId) - num) <= 2;
+
   let score = 20;
   let label = '無筋';
   let reason = '';
@@ -288,13 +311,17 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
   } else {
     // 完全無筋
     if (num === 1 || num === 9) {
-      score = 48;
-      label = '無筋端';
-      reason = '無筋だが端牌（1・9）のため中央牌よりは当たりにくい';
+      score = isEarlyOutside ? 56 : 48;
+      label = isEarlyOutside ? '外側端' : '無筋端';
+      reason = isEarlyOutside
+        ? '序盤の早い切り出しの外側にある端牌（順子待ちになりにくく無筋の中では比較的安全）'
+        : '無筋だが端牌（1・9）のため中央牌よりは当たりにくい';
     } else if (num === 2 || num === 8) {
-      score = 34;
-      label = '無筋28';
-      reason = '無筋の2・8（両面・ペンチャン・カンチャンすべてに当たる危険あり）';
+      score = isEarlyOutside ? 44 : 34;
+      label = isEarlyOutside ? '外側28' : '無筋28';
+      reason = isEarlyOutside
+        ? '序盤の早い3・7切りの外側にある2・8（通常の無筋2・8より通りやすい）'
+        : '無筋の2・8（両面・ペンチャン・カンチャンすべてに当たる危険あり）';
     } else if (num === 3 || num === 7) {
       score = 24;
       label = '危険37';
@@ -303,6 +330,10 @@ export function evaluateTileSafetyAgainst(tileId, opponent, visibleCounts, opts 
       score = 16;
       label = '超危険';
       reason = '無筋の中張牌（4・5・6）は最も両面待ちに当たりやすい超危険牌！';
+    }
+    if (isRiichiMatagi && !isEarlyOutside) {
+      score = Math.max(8, score - 4);
+      reason += '（宣言牌のまたぎ筋のため微警戒）';
     }
   }
 
@@ -352,8 +383,10 @@ export function evaluateHandSafety(uniqueTileIds, threats, visibleCounts, opts =
     let worst = null;
     for (const opp of threats) {
       const ev = evaluateTileSafetyAgainst(id, opp, visibleCounts, opts);
-      // リーチ者より非リーチ仕掛け者（2副露）は脅威度を少し緩め、tierもスコアに合わせて同期
-      const adjustedScore = opp.isRiichi ? ev.score : Math.min(100, ev.score + 18);
+      // リーチ者 ＞ 3副露以上（ほぼテンパイ確定） ＞ 2副露（やや緩め）
+      const meldCount = opp.openMelds?.length || 0;
+      const nonRiichiBonus = opp.isRiichi ? 0 : meldCount >= 3 ? 6 : 18;
+      const adjustedScore = Math.min(100, ev.score + nonRiichiBonus);
       const adjustedTier =
         adjustedScore >= 95
           ? 'safe'
@@ -384,10 +417,13 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     turn = 8,
     isRiichi = false,
     isMenzen = true,
+    isFuriten = false,
     wallRemaining = 40,
     isAllLast = false,
     myRank = 2,
     topLead = 0,
+    handCounts = null,
+    allOpponents = null,
   } = opts;
 
   if (!threats || threats.length === 0) {
@@ -402,24 +438,105 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
 
   const riichiThreats = threats.filter((t) => t.isRiichi);
   const hasDealerRiichi = riichiThreats.some((t) => t.isDealer);
+  const hasIppatsuThreat = riichiThreats.some((t) => t.ippatsuAvailable);
+  const hasThreeMeldThreat = threats.some((t) => !t.isRiichi && (t.openMelds?.length || 0) >= 3);
   const best = analysis.bestCandidate;
 
-  // 安全度順ランキング（同安全度ならシャンテン・有効牌を維持できる「形を壊さない完全上位互換の安全牌」を優先！）
+  // 他家全体に対する「複数家共通現物数」と「温存価値（字牌・1/9端牌）」
+  const getMultiGenbutsuCount = (id) => {
+    if (!Array.isArray(allOpponents) || allOpponents.length === 0) return 0;
+    let cnt = 0;
+    for (const opp of allOpponents) {
+      if (opp.genbutsuSet?.has(id)) cnt++;
+    }
+    return cnt;
+  };
+
+  const getCommonSafeReserveScore = (id) => {
+    let reserve = getMultiGenbutsuCount(id) * 10;
+    if (isHonor(id)) reserve += 6;
+    else if (isTerminal(id)) reserve += 4;
+    else {
+      const n = getNumber(id);
+      if (n === 2 || n === 8) reserve += 2;
+    }
+    return reserve;
+  };
+
+  // 安全度順ランキング（基礎）
   const candByDiscard = new Map((analysis.candidates || []).map((c) => [c.discard, c]));
   const safestDiscards = [...safetyMap.entries()]
     .map(([id, info]) => {
       const c = candByDiscard.get(id);
+      const copies = handCounts ? handCounts[id] || 1 : 1;
+      const multiGenbutsuCount = getMultiGenbutsuCount(id);
+      const reserveScore = getCommonSafeReserveScore(id);
       return {
         id,
         ...info,
+        copies,
+        multiGenbutsuCount,
+        reserveScore,
         _shanten: c ? c.shanten : 99,
         _ukeire: c ? c.ukeireCount : -1,
       };
     })
     .sort((a, b) => b.score - a.score || a._shanten - b._shanten || b._ukeire - a._ukeire);
 
-  const safest = safestDiscards[0];
+  // ベタオリ確定時の最適切り順（現代麻雀セオリー）：
+  // 1. 現物(100点)があるとき：複数家に通る共通現物は最優先で温存。同じ共通現物数なら形（シャンテン）を壊さない牌を優先し、
+  //    さらに同シャンテンなら字牌・端牌を温存してリーチ者専用の中張牌現物から先に切る！
+  // 2. 現物がなく非現物（score 55〜96）でしのぐとき：手牌に2枚(対子)・3枚(暗刻)ある牌は1回通せば次巡以降も完全安牌（2〜3巡しのぎ＝トイツ/アンコ落とし）になるため、安全度が同等〜僅差なら複数枚持ちを優先！
+  const pickBetaoriDiscard = () => {
+    if (safestDiscards.length === 0) return { pick: null, note: '' };
+    const top = safestDiscards[0];
+    // 現物同士の比較
+    if (top.score >= 100) {
+      const genbutsuList = safestDiscards.filter((s) => s.score >= 100);
+      if (genbutsuList.length >= 2) {
+        const sortedGenbutsu = [...genbutsuList].sort(
+          (a, b) =>
+            a.multiGenbutsuCount - b.multiGenbutsuCount ||
+            a._shanten - b._shanten ||
+            a.reserveScore - b.reserveScore ||
+            b._ukeire - a._ukeire
+        );
+        const chosen = sortedGenbutsu[0];
+        const kept = sortedGenbutsu[sortedGenbutsu.length - 1];
+        const note =
+          kept.multiGenbutsuCount > chosen.multiGenbutsuCount ||
+          (kept._shanten === chosen._shanten && kept.reserveScore > chosen.reserveScore)
+            ? `（他家にも通りやすい共通安牌候補の${tileToShortLabel(kept.id)}を温存し、先に${tileToShortLabel(chosen.id)}から処理）`
+            : '';
+        return { pick: chosen, note };
+      }
+      return { pick: top, note: '' };
+    }
+    // 非現物のみ（現物0枚）：トイツ落とし／アンコ落とし（手牌に2〜3枚ある安全寄り牌）で複数巡しのぎを優先
+    const multiCandidates = safestDiscards.filter(
+      (s) => s.copies >= 2 && s.score >= 56 && top.score - s.score <= 8
+    );
+    if (multiCandidates.length > 0) {
+      multiCandidates.sort((a, b) => b.score + b.copies * 5 - (a.score + a.copies * 5));
+      const chosen = multiCandidates[0];
+      const dropWord = chosen.copies >= 3 ? 'アンコ落とし（3巡しのぎ）' : 'トイツ落とし（2巡しのぎ）';
+      return {
+        pick: chosen,
+        note: `（現物がないため、1回通せば次巡以降も安全にしのげる${tileToShortLabel(chosen.id)}の${dropWord}が最有力）`,
+      };
+    }
+    return { pick: top, note: '' };
+  };
+
+  const betaoriChoice = pickBetaoriDiscard();
+  const safest = betaoriChoice.pick || safestDiscards[0];
+  const betaoriNote = betaoriChoice.note || '';
   const bestSafety = safetyMap.get(best.discard) || { score: 50, label: '' };
+
+  // 手牌内の完全現物枚数（オリ切れるかの目安）
+  const genbutsuTileCount = safestDiscards
+    .filter((s) => s.score >= 100)
+    .reduce((sum, s) => sum + (s.copies || 1), 0);
 
   // 安全牌（score >= 70）で現在のシャンテンを維持できる「回し打ち」候補を探索
   const findSafeKeepCandidate = (targetSh, minSafety = 70, minUkeire = 1) => {
@@ -455,7 +572,13 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     best.shanten === 0
       ? (best.ukeireKinds >= 2 && best.ukeireCount >= 5) || best.ukeireCount >= 6
       : (best.goodWaitRate ?? 0) >= 0.55;
-  const highValue = doraCount >= 2 || isDealer || (doraCount >= 1 && best.yakuPotential.length >= 2);
+  const isTenpaiFuriten = Boolean(sh === 0 && (isFuriten || best.isFuritenDiscard));
+  const highValue =
+    (isMenzen && (doraCount >= 2 || isDealer || (doraCount >= 1 && best.yakuPotential.length >= 2))) ||
+    (!isMenzen && (doraCount >= 3 || (doraCount >= 2 && isDealer)));
+  const isAllLastTopGuard = isAllLast && myRank === 1 && topLead >= 4000;
+  const isAllLastLastPush = isAllLast && myRank === 4;
+  const isLateEndgame = wallRemaining <= 12;
 
   let stance = 'BETAORI';
   let stanceLabel = 'ベタオリ推奨';
@@ -475,12 +598,32 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
       }`;
       recommendedDiscard = bestSafety.score >= 52 ? best.discard : safest.id;
     } else if (sh <= 1) {
-      stance = 'PUSH';
-      stanceLabel = '押し有利（対仕掛け）';
-      summary = isMenzen
-        ? '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制リーチを目指しましょう。'
-        : '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制アガリを目指しましょう。';
-      recommendedDiscard = best.discard;
+      if (hasThreeMeldThreat && sh === 1 && bestSafety.score < 32 && doraCount < 2 && !isAllLastLastPush) {
+        stance = 'BETAORI';
+        stanceLabel = '守備重視（対3副露・危険牌回避）';
+        summary = `相手が3副露（ほぼテンパイ確定）しているのに対し、こちらは1シャンテンで危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を切る必要があります。安全度の高い **${tileToShortLabel(safest.id)}（${safest.label}）** からリスクを抑えましょう。`;
+        recommendedDiscard = safest.id;
+      } else {
+        stance = 'PUSH';
+        stanceLabel = '押し有利（対仕掛け）';
+        summary = isMenzen
+          ? '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制リーチを目指しましょう。'
+          : '相手は仕掛け中ですが、こちらも戦える形です。ドラや明らかな危険牌以外は基本押して先制アガリを目指しましょう。';
+        recommendedDiscard = best.discard;
+      }
+    } else if ((hasThreeMeldThreat || bestSafety.score < 35) && bestSafety.score < 48) {
+      const safeKeep2 = findSafeKeepCandidate(sh, 48, 1);
+      if (safeKeep2) {
+        stance = 'MAWASHI';
+        stanceLabel = 'バランス進行（危険牌回避）';
+        summary = `相手が${hasThreeMeldThreat ? '3副露（テンパイ濃厚）' : '強い仕掛け'}を進めているため、危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を避け、安全寄りの **${tileToShortLabel(safeKeep2.cand.discard)}（${safeKeep2.safety.label}）** で${sh}シャンテンを維持しましょう。`;
+        recommendedDiscard = safeKeep2.cand.discard;
+      } else {
+        stance = 'BETAORI';
+        stanceLabel = '守備重視（対仕掛け・2シャンテン以下）';
+        summary = `相手が${hasThreeMeldThreat ? '3副露（テンパイ濃厚）' : '強い仕掛け'}を進めているのにこちらはまだ${sh}シャンテンです。危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押す価値がないため、安全度の高い **${tileToShortLabel(safest.id)}（${safest.label}）** から守備的に構えましょう。`;
+        recommendedDiscard = safest.id;
+      }
     } else {
       stance = 'MAWASHI';
       stanceLabel = 'バランス進行';
@@ -488,7 +631,7 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
       recommendedDiscard = best.discard;
     }
   } else if (sh === 0) {
-    // 自分がテンパイ！（ただし空テン・副露役なしテンパイで危険牌を押すのは損！）
+    // 自分がテンパイ！
     if (best.ukeireCount === 0 || best.isOpenNoYaku) {
       const reasonTag = best.ukeireCount === 0 ? '空テン（残り待ち0枚）' : '役なしテンパイ';
       if (bestSafety.score >= 70) {
@@ -499,10 +642,45 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
       } else {
         stance = 'BETAORI';
         stanceLabel = `ベタオリ推奨（${reasonTag}対リーチ）`;
-        summary = `相手リーチに対してこちらは${reasonTag}のため、危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押す見返りがありません。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう。`;
+        summary = `相手リーチに対してこちらは${reasonTag}のため、危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押す見返りがありません。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう${betaoriNote}。`;
         recommendedDiscard = safest.id;
       }
-    } else if (riichiThreats.length >= 2 && !isGoodWait && doraCount < 2 && bestSafety.score < 70) {
+    } else if (isTenpaiFuriten && !isGoodWait && bestSafety.score < 70 && !isAllLastLastPush) {
+      // 愚形フリテンテンパイ（ロン不可）で無筋押しは明確な期待値マイナス！
+      const safeTenpai = findSafeKeepCandidate(0, 70, 1);
+      if (safeTenpai) {
+        stance = 'MAWASHI';
+        stanceLabel = '安全に待ち変え（フリテンテンパイ）';
+        summary = `フリテン状態（ロン不可）のため危険牌は押せませんが、**${tileToShortLabel(safeTenpai.cand.discard)}（${safeTenpai.safety.label}）** なら安全にテンパイを維持できます。`;
+        recommendedDiscard = safeTenpai.cand.discard;
+      } else {
+        stance = 'BETAORI';
+        stanceLabel = 'ベタオリ推奨（愚形フリテン対リーチ）';
+        summary = `愚形のフリテンテンパイ（ロン不可・ツモ和了のみ）から相手リーチに危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値大幅マイナスです。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からオリましょう${betaoriNote}。`;
+        recommendedDiscard = safest.id;
+      }
+    } else if (isAllLastTopGuard && !isGoodWait && bestSafety.score < 52) {
+      // オーラス・トップ目の愚形テンパイから無筋押しは放銃逆転リスク大 → オリ推奨！
+      stance = 'BETAORI';
+      stanceLabel = 'ベタオリ推奨（オーラス・トップ逃げ切り）';
+      summary = `オーラスでトップ目のため、愚形テンパイから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押して放銃逆転されるリスクを避けるのが最優先です。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からオリましょう${betaoriNote}。`;
+      recommendedDiscard = safest.id;
+    } else if (!isMenzen && !isGoodWait && doraCount <= 1 && bestSafety.score < 40 && !isAllLastLastPush) {
+      // 副露（非門前）の安手・愚形（または片アガリ）テンパイはリーチ・裏ドラがなく、無筋押しは期待値マイナス！
+      const safeTenpai = findSafeKeepCandidate(0, 70, 1);
+      if (safeTenpai) {
+        stance = 'MAWASHI';
+        stanceLabel = '安全にテンパイ維持（副露愚形）';
+        summary = `副露済みの愚形安手テンパイから無筋は押せませんが、**${tileToShortLabel(safeTenpai.cand.discard)}（${safeTenpai.safety.label}）** なら安全にテンパイを維持できます。`;
+        recommendedDiscard = safeTenpai.cand.discard;
+      } else {
+        const reasonKind = best.isOpenKataAgari ? '副露・片アガリ' : '副露・安手愚形';
+        stance = 'BETAORI';
+        stanceLabel = `ベタオリ推奨（${reasonKind}対リーチ）`;
+        summary = `副露済みの愚形安手（ドラ${doraCount}）はリーチや裏ドラによる打点上昇がないため、相手リーチに危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスです。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** からオリましょう${betaoriNote}。`;
+        recommendedDiscard = safest.id;
+      }
+    } else if (riichiThreats.length >= 2 && !isGoodWait && doraCount < 2 && bestSafety.score < 70 && !isAllLastLastPush) {
       const safeTenpai = findSafeKeepCandidate(0, 80, 1);
       if (safeTenpai) {
         stance = 'MAWASHI';
@@ -513,35 +691,51 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
         const safeWord = safest.score >= 52 ? '安全牌' : '手牌の中で最もマシな牌';
         stance = 'BETAORI';
         stanceLabel = 'ベタオリ推奨（2人リーチ対愚形）';
-        summary = `2人からリーチがかかっており放銃リスクが倍増しています。愚形・安手テンパイから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスのため、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）からオリるのが賢明です。`;
+        summary = `2人からリーチがかかっており放銃リスクが倍増しています。愚形・安手テンパイから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスのため、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）からオリるのが賢明です${betaoriNote}。`;
         recommendedDiscard = safest.id;
       }
-    } else if (isGoodWait || highValue || bestSafety.score >= 70) {
+    } else if (isGoodWait || highValue || bestSafety.score >= 70 || (isAllLastLastPush && doraCount >= 1)) {
       stance = 'PUSH';
-      stanceLabel = '押し推奨（テンパイ勝負）';
+      stanceLabel = isAllLastLastPush && !isGoodWait ? '押し勝負（オーラス・ラス回避）' : '押し推奨（テンパイ勝負）';
       summary = isGoodWait
-        ? `こちらは良形テンパイ（残り${best.ukeireCount}枚）！現代麻雀の期待値では、良形テンパイなら相手リーチに対しても押し有利です。`
+        ? `こちらは良形テンパイ（残り${best.ukeireCount}枚）！現代麻雀の期待値では、良形テンパイなら相手リーチに対しても押し有利です${hasIppatsuThreat && bestSafety.score < 40 ? '（※一発巡のため打点警戒しつつ勝負）' : ''}。`
         : `高打点（または親番・安全牌切り）のテンパイのため、期待値的に押して勝負する価値が高い局面です。`;
       recommendedDiscard = best.discard;
-    } else if (hasDealerRiichi && doraCount === 0 && bestSafety.score < 35) {
+    } else if (
+      (hasDealerRiichi && doraCount <= 1 && bestSafety.score < 40 && !isAllLastLastPush) ||
+      (hasIppatsuThreat && doraCount === 0 && bestSafety.score < 28 && genbutsuTileCount >= 2 && !isAllLastLastPush) ||
+      (isLateEndgame && doraCount === 0 && bestSafety.score < 28 && genbutsuTileCount >= 1 && !isAllLastLastPush)
+    ) {
       const safeWord = safest.score >= 52 ? '安全牌' : '手牌の中で最もマシな牌';
+      const causeLabel = hasDealerRiichi
+        ? '親リーチ対愚形安手'
+        : hasIppatsuThreat
+        ? '一発巡・超危険牌回避'
+        : '終盤・超危険牌回避';
       stance = 'BETAORI';
-      stanceLabel = 'ベタオリ推奨（親リーチ対愚形安手）';
-      summary = `親リーチに対してこちらは愚形・安手テンパイで無筋の危険牌を切る必要があります。ここは${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）でオリるのが無難です。`;
+      stanceLabel = `ベタオリ推奨（${causeLabel}）`;
+      summary = `${
+        hasDealerRiichi
+          ? '親リーチは放銃時の平均失点が子の約1.5倍と極めて重く'
+          : hasIppatsuThreat
+          ? '一発巡の放銃は＋1翻で失点が跳ね上がるため'
+          : '残りツモが極めて少ない終盤のため'
+      }、愚形・安手テンパイから無筋の危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押すのは期待値マイナスです。ここは${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）でオリましょう${betaoriNote}。`;
       recommendedDiscard = safest.id;
     } else {
       stance = 'MAWASHI';
       stanceLabel = '押し引き境界（テンパイ）';
-      summary = `愚形テンパイ対リーチの微妙な境界です。押すなら ${tileToShortLabel(best.discard)}切り、安全に引くなら ${tileToShortLabel(safest.id)}（${safest.label}）です。`;
-      recommendedDiscard = bestSafety.score >= 45 ? best.discard : safest.id;
+      const genHint = genbutsuTileCount === 0 ? '（現物が0枚でオリ切りにくいため押し寄りも有力）' : '';
+      summary = `愚形テンパイ対リーチの微妙な境界です。押すなら ${tileToShortLabel(best.discard)}切り、安全に引くなら ${tileToShortLabel(safest.id)}（${safest.label}）です${genHint}。`;
+      recommendedDiscard = bestSafety.score >= 45 || (genbutsuTileCount === 0 && bestSafety.score >= 30) ? best.discard : safest.id;
     }
   } else if (sh === 1) {
     // イーシャンテン
     const safeMawashi1 = findSafeKeepCandidate(1, 70, 8);
-    if (isAllLast && myRank === 1 && topLead >= 4000 && bestSafety.score < 70 && (!safeMawashi1 || safeMawashi1.safety.score < 95)) {
+    if (isAllLastTopGuard && bestSafety.score < 70 && (!safeMawashi1 || safeMawashi1.safety.score < 95)) {
       stance = 'BETAORI';
       stanceLabel = 'ベタオリ推奨（オーラス・トップ逃げ切り）';
-      summary = `オーラスでトップ目のため、1シャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押して放銃逆転されるリスクを避けるのが最優先です。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう。`;
+      summary = `オーラスでトップ目のため、1シャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を押して放銃逆転されるリスクを避けるのが最優先です。最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう${betaoriNote}。`;
       recommendedDiscard = safest.id;
     } else if (bestSafety.score >= 70) {
       stance = 'MAWASHI';
@@ -553,23 +747,38 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
       stanceLabel = '安全牌で回し打ち（1シャンテン維持）';
       summary = `牌効率最善の ${tileToShortLabel(best.discard)}（${bestSafety.label}）は危険ですが、**${tileToShortLabel(safeMawashi1.cand.discard)}（${safeMawashi1.safety.label}）** ならリスクを抑えつつ1シャンテン（有効牌${safeMawashi1.cand.ukeireCount}枚）を維持できます。`;
       recommendedDiscard = safeMawashi1.cand.discard;
-    } else if (highValue && isGoodWait && turn <= 12 && wallRemaining > 12 && riichiThreats.length === 1) {
+    } else if (
+      highValue &&
+      isGoodWait &&
+      turn <= 12 &&
+      !isLateEndgame &&
+      riichiThreats.length === 1 &&
+      !hasDealerRiichi &&
+      !(hasIppatsuThreat && bestSafety.score < 32)
+    ) {
       const safeWord = safest.score >= 52 ? '安全牌' : '比較的安全な牌';
       stance = 'MAWASHI';
       stanceLabel = '回し打ち・勝負検討';
-      summary = `こちらは高打点の良形イーシャンテン。完全無筋で勝負する手もありますが、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）で形を崩さず回せるか確認しましょう。`;
+      summary = `こちらは高打点の良形イーシャンテン。子リーチに対して勝負する手もありますが、${safeWord}（${tileToShortLabel(safest.id)}：${safest.label}）で形を崩さず回せるか確認しましょう。`;
       recommendedDiscard = bestSafety.score >= 35 ? best.discard : safest.id;
     } else {
+      const extraReason = hasDealerRiichi
+        ? '親リーチに対して'
+        : hasIppatsuThreat
+        ? '一発巡の相手リーチに対して'
+        : isLateEndgame
+        ? '残りツモの少ない終盤に'
+        : '相手のリーチに対し、';
       stance = 'BETAORI';
       stanceLabel = 'ベタオリ推奨（1シャンテン対リーチ）';
-      summary = `相手のリーチに対し、イーシャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を切るのは期待値マイナスになりやすいです。最も安全な **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう。`;
+      summary = `${extraReason}イーシャンテンから危険牌（${tileToShortLabel(best.discard)}：${bestSafety.label}）を切るのは期待値マイナスになりやすいです。最も安全な **${tileToShortLabel(safest.id)}（${safest.label}）** からベタオリしましょう${betaoriNote}。`;
       recommendedDiscard = safest.id;
     }
   } else {
     // 2シャンテン以下 → ほぼ100%ベタオリ！
     stance = 'BETAORI';
     stanceLabel = '完全ベタオリ推奨';
-    summary = `相手がリーチしているのにこちらはまだ${sh}シャンテンです。無筋を押すのは大幅なマイナスになるため、最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう。`;
+    summary = `相手がリーチしているのにこちらはまだ${sh}シャンテンです。無筋を押すのは大幅なマイナスになるため、最安全牌 **${tileToShortLabel(safest.id)}（${safest.label}）** から徹底してベタオリしましょう${betaoriNote}。`;
     recommendedDiscard = safest.id;
   }
 
@@ -579,6 +788,8 @@ export function evaluatePushFold(analysis, threats, safetyMap, opts = {}) {
     summary,
     recommendedDiscard,
     safestDiscards: safestDiscards.slice(0, 4),
+    betaoriNote,
+    genbutsuTileCount,
   };
 }
 
@@ -977,6 +1188,7 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
   const riichiThreats = activeThreats.filter((t) => t.isRiichi);
   const actualRiichiCount = Math.max(opponentRiichiCount, riichiThreats.length);
   const hasDealerRiichi = riichiThreats.some((t) => t.isDealer);
+  const hasIppatsuThreat = riichiThreats.some((t) => t.ippatsuAvailable);
   const safetyMapAfter =
     activeThreats.length > 0
       ? evaluateHandSafety(legalDiscards, activeThreats, visCounts, { doraId, roundWind })
@@ -985,9 +1197,13 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
   const wouldBetaoriOnTenpaiDiscard = (tpInfo, doraAfter, dSafety) => {
     if (actualRiichiCount === 0) return false;
     if (!tpInfo.hasLiveYakuWait) return dSafety < 70;
+    // 鳴いた後は必ず非門前（副露済み）：相手リーチ対して安手愚形（ドラ0〜1）やフリテン愚形へ鳴くのは
+    // 安全牌（現物・壁・筋など安全度70以上）を切れる場合のみとし、evaluatePushFold と数学的に完全整合させる
+    if (tpInfo.isFuriten && !tpInfo.isGoodWait && dSafety < 70) return true;
+    if (!tpInfo.isGoodWait && doraAfter <= 1 && dSafety < 70) return true;
     if (actualRiichiCount >= 2 && !tpInfo.isGoodWait && doraAfter < 2 && dSafety < 70) return true;
-    if (hasDealerRiichi && !tpInfo.isGoodWait && doraAfter === 0 && !isDealer && dSafety < 35) return true;
-    if (!alreadyOpen && !tpInfo.isGoodWait && doraAfter === 0 && dSafety < 35) return true;
+    if (hasDealerRiichi && !tpInfo.isGoodWait && doraAfter <= 1 && dSafety < 70) return true;
+    if (hasIppatsuThreat && !tpInfo.isGoodWait && doraAfter === 0 && dSafety < 70) return true;
     return false;
   };
 
@@ -1188,6 +1404,21 @@ export function evaluateCallDecision(closedCounts, openMelds, callOption, opts =
       reason: '相手がリーチ中で鳴いてもテンパイしないため、手牌を短くするとベタオリできなくなります。ここはスルーが安全です。',
       metrics: baseMetrics,
     };
+  }
+
+  // 1b. 非リーチでも3副露（テンパイ濃厚）や強い仕掛け相手に対し、鳴いても2シャンテン以下で安全打牌がないならスルー
+  const hasThreeMeldThreat = activeThreats.some((t) => !t.isRiichi && (t.openMelds?.length || 0) >= 3);
+  if (activeThreats.length > 0 && actualRiichiCount === 0 && minShAfter >= 2 && safetyMapAfter) {
+    const minShDiscards = legalDiscards.filter((d) => discardShMap.get(d) === minShAfter);
+    const hasSafeAfter = minShDiscards.some((d) => (safetyMapAfter.get(d)?.score ?? 50) >= 48);
+    if (!hasSafeAfter && (hasThreeMeldThreat || minShDiscards.every((d) => (safetyMapAfter.get(d)?.score ?? 50) < 35))) {
+      return {
+        recommend: 'SKIP',
+        label: 'スルー推奨（対強い仕掛け・遠い手）',
+        reason: `相手が${hasThreeMeldThreat ? '3副露（テンパイ濃厚）' : '強い仕掛け'}を進めており、鳴いてもまだ${minShAfter}シャンテンで危険牌を切る必要があるため、手牌を短くせず守備重視でスルーするのが有利です。`,
+        metrics: baseMetrics,
+      };
+    }
   }
 
   // 2. 鳴いて即テンパイ（1シャンテン以上から0シャンテンへ進む場合：役・残枚数・フリテン・対リーチ安全度を厳密検証！）

@@ -344,6 +344,16 @@ export class Match4Engine {
       }
     }
 
+    // 切るとフリテンになるかを押し引き判定より先に計算（フリテンテンパイの押し引き・ワンポイント警告に使用）
+    this.playerWillBeFuriten = false;
+    if (this.playerAnalysis.minShantenAfterDiscard === 0 && this.playerAnalysis.bestCandidate) {
+      const best = this.playerAnalysis.bestCandidate;
+      const myDiscardIdsAfter = new Set(p.discards.map((d) => d.tile.id));
+      myDiscardIdsAfter.add(best.discard);
+      this.playerWillBeFuriten =
+        p.tempFuriten || p.riichiFuriten || best.ukeireTiles.some((u) => myDiscardIdsAfter.has(u.id));
+    }
+
     const isAllLast = this.roundIndex + 1 >= this.totalRounds;
     const rankings = this.getRankings();
     const myRankIdx = rankings.findIndex((r) => r.seat === 0);
@@ -356,10 +366,13 @@ export class Match4Engine {
       turn: this.turnNumber,
       isRiichi: p.isRiichi,
       isMenzen: p.openMelds.length === 0,
+      isFuriten: this.playerWillBeFuriten,
       wallRemaining: this.wall.length,
       isAllLast,
       myRank,
       topLead,
+      handCounts: counts,
+      allOpponents: this.players.filter((pl) => pl.seat !== 0),
     });
 
     // すでにリーチ中の場合、推奨打牌は必ずツモ牌（ツモ切りのみ合法）に揃える
@@ -368,16 +381,6 @@ export class Match4Engine {
       if (drawnTile) {
         this.playerPushFold.recommendedDiscard = drawnTile.id;
       }
-    }
-
-    // 切るとフリテンになるかを常に計算（門前・副露問わずワンポイント警告に使用）
-    this.playerWillBeFuriten = false;
-    if (this.playerAnalysis.minShantenAfterDiscard === 0 && this.playerAnalysis.bestCandidate) {
-      const best = this.playerAnalysis.bestCandidate;
-      const myDiscardIds = new Set(p.discards.map((d) => d.tile.id));
-      myDiscardIds.add(best.discard);
-      this.playerWillBeFuriten =
-        p.tempFuriten || p.riichiFuriten || best.ukeireTiles.some((u) => myDiscardIds.has(u.id));
     }
 
     // リーチ可能チェック（門前・点棒1000以上・残り山4枚以上・テンパイ可能）
